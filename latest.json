@@ -1,0 +1,224 @@
+{
+ "version": "1.18.0",
+ "shell": 1,
+ "notes": [
+  "Daybar now checks your GitHub repository for new versions about once a day and tells you when there is one.",
+  "Updates from GitHub are signed, and anything not made with the signing key is ignored.",
+  "Check now, and an on/off switch, are in Settings, General, Updates."
+ ],
+ "files": [
+  {
+   "name": "app.js",
+   "sha": "f3b5a059a7d68d4493ba357c0ee9a46f9f1351d0811a1bf353c0a9eb57f57bcb",
+   "parts": [
+    "updates/1.18.0/app.js.1",
+    "updates/1.18.0/app.js.2"
+   ]
+  },
+  {
+   "name": "bridge.js",
+   "sha": "a675d0eeed8564bc92fe38cbf2500adbc11d693c066a24a698e56f4a9e109fae",
+   "parts": [
+    "updates/1.18.0/bridge.js"
+   ]
+  },
+  {
+   "name": "bridge.ps1",
+   "sha": "7d9a9c610e05d272c2ed8c3e04d49af1b608f5acfe713c425b33c0c358408d36",
+   "parts": [
+    "updates/1.18.0/bridge.ps1.1",
+    "updates/1.18.0/bridge.ps1.2"
+   ]
+  },
+  {
+   "name": "core.js",
+   "sha": "4745522ac9645262281610a80202128ee76628d8e08ce995008c94080e75c156",
+   "parts": [
+    "updates/1.18.0/core.js"
+   ]
+  },
+  {
+   "name": "desktop.js",
+   "sha": "cfed9a55894441df778b213d7258838b759e5cb47dd9102234064fbf29579ebc",
+   "parts": [
+    "updates/1.18.0/desktop.js"
+   ]
+  },
+  {
+   "name": "econ.js",
+   "sha": "b95e11c5d1e67bab0969852cd793aa5039028e8e6b7e5ee0638b5fcb49bc4661",
+   "parts": [
+    "updates/1.18.0/econ.js"
+   ]
+  },
+  {
+   "name": "econpanel.js",
+   "sha": "6fc03c16babfa3e06da662b3fd3dee9b76d0dc24c15467f17f811180dc270de6",
+   "parts": [
+    "updates/1.18.0/econpanel.js"
+   ]
+  },
+  {
+   "name": "feed.js",
+   "sha": "5ce8c2ff18320e5d169dbad3338a5312af562bb2096211082799a434612be611",
+   "parts": [
+    "updates/1.18.0/feed.js"
+   ]
+  },
+  {
+   "name": "files.js",
+   "sha": "9ffd6b92a8ceed5169cb7536271e9d7f033dae8d973a459577670e2630d65932",
+   "parts": [
+    "updates/1.18.0/files.js"
+   ]
+  },
+  {
+   "name": "flip.js",
+   "sha": "37816f70bd1de8a1eab66275fb577ea29784fdd15cf7873bb6116bd99bd1ffa1",
+   "parts": [
+    "updates/1.18.0/flip.js"
+   ]
+  },
+  {
+   "name": "idle.js",
+   "sha": "149d461e0954d61531e98f843750a0ae63d6de2df4c4a1067064097ab982be3d",
+   "parts": [
+    "updates/1.18.0/idle.js"
+   ]
+  },
+  {
+   "name": "index.html",
+   "sha": "34f740faedbda15867b9c17f4bf692e01a76f7a66d38cb6bd53df74876a0faf9",
+   "parts": [
+    "updates/1.18.0/index.html"
+   ]
+  },
+  {
+   "name": "launch.js",
+   "sha": "1223863074f6438332d44aa2ac04e1318e8b645406b5f41eb4f090ceb574bfb1",
+   "parts": [
+    "updates/1.18.0/launch.js"
+   ]
+  },
+  {
+   "name": "main.js",
+   "sha": "62b02b330f5d2fbbad3cfc3e9c60b0313b54835bffaf412014a462fe458e20f2",
+   "parts": [
+    "updates/1.18.0/main.js"
+   ]
+  },
+  {
+   "name": "news.js",
+   "sha": "b4791199c9e0b8abd929bb2a1ab9f79f15b4aa1264027af9ae4a3654a0c67532",
+   "parts": [
+    "updates/1.18.0/news.js"
+   ]
+  },
+  {
+   "name": "panes.js",
+   "sha": "34fe95f9b1e76e77c70b6105ce36d2f406a50469e3c04e21ca71329023020700",
+   "parts": [
+    "updates/1.18.0/panes.js"
+   ]
+  },
+  {
+   "name": "place.js",
+   "sha": "a5d5453a39df04ffb861f170ace454a3e2d406274b580b02f0468cde7e70ee41",
+   "parts": [
+    "updates/1.18.0/place.js"
+   ]
+  },
+  {
+   "name": "preload.js",
+   "sha": "98c429d87f59e8893121fd7c4ae19027a201cc4ae7bb7d6b936b19c562c575e2",
+   "parts": [
+    "updates/1.18.0/preload.js"
+   ]
+  },
+  {
+   "name": "quick.js",
+   "sha": "e42481466090452caa124cea35af8d681d1a26d8fb15807e9bc93aa137554ced",
+   "parts": [
+    "updates/1.18.0/quick.js"
+   ]
+  },
+  {
+   "name": "quickpanel.js",
+   "sha": "c7fcffe66c8d3b8a467e61a93e572827bbfb40653026eb12baee787030ad2179",
+   "parts": [
+    "updates/1.18.0/quickpanel.js"
+   ]
+  },
+  {
+   "name": "rates.js",
+   "sha": "33d581ab940848d7e849f6f30fc3a305ad40b764294560a7022dbf0c2629e474",
+   "parts": [
+    "updates/1.18.0/rates.js"
+   ]
+  },
+  {
+   "name": "running.js",
+   "sha": "7a8a2f0d387158f49ccab1935a2851feef3d208ec537ea4d4f8089ddf2f7fad7",
+   "parts": [
+    "updates/1.18.0/running.js"
+   ]
+  },
+  {
+   "name": "spotify.js",
+   "sha": "6eb8135914379d0b002bd3d8783bbc625f78cc56b0ae99cadafb44755f888c88",
+   "parts": [
+    "updates/1.18.0/spotify.js"
+   ]
+  },
+  {
+   "name": "store.js",
+   "sha": "d4738d2e598569e23fd9fa35509e92f832c2f3f0dbf19542f736b22cf4975227",
+   "parts": [
+    "updates/1.18.0/store.js"
+   ]
+  },
+  {
+   "name": "style.css",
+   "sha": "0926e931886e3c91fd921d306d643e054777802499b1441c990b253de0dbffa9",
+   "parts": [
+    "updates/1.18.0/style.css"
+   ]
+  },
+  {
+   "name": "tv.html",
+   "sha": "96f0984740b8a9bef62c5249bccac3711ef4296c2e64102f2e153ad6449f642f",
+   "parts": [
+    "updates/1.18.0/tv.html"
+   ]
+  },
+  {
+   "name": "tv.js",
+   "sha": "6fedd352d4f847a8b73ba1297136bbc159cf61d29996331f1de2f05183c5fa54",
+   "parts": [
+    "updates/1.18.0/tv.js"
+   ]
+  },
+  {
+   "name": "update.js",
+   "sha": "7a21ba33ee9524aabc31363eef12a10a6a8155acf04d6a647d972c6a6a0c8d20",
+   "parts": [
+    "updates/1.18.0/update.js"
+   ]
+  },
+  {
+   "name": "weather.js",
+   "sha": "73dd235c17268aca2d69890eb2c8dd216fd27442ff96c26845d7c1bed8dc5bbd",
+   "parts": [
+    "updates/1.18.0/weather.js"
+   ]
+  },
+  {
+   "name": "widgets.js",
+   "sha": "c0d077515935c4b362e2b6da1af747d839de1edcfbff2dab7053db7c798ed7cf",
+   "parts": [
+    "updates/1.18.0/widgets.js"
+   ]
+  }
+ ],
+ "sig": "VPKOq6e79Zi0i8WZ+Svl+tfZeITVGGU2W2fup6RGkYr9VKvy/jRLDYiCmEkV8tGUYMyvZ4X/OQYLAchkqsCHAg=="
+}

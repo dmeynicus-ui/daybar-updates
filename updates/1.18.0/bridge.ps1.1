@@ -1,0 +1,610 @@
+# Talks to Windows features the app can't reach directly: the Windows Search index,
+# the media controls, monitor refresh rates, system readings, quick settings, notifications and open windows. Reads one JSON request per line on stdin and
+# writes one JSON reply per line. Makes no network requests and
+# changes no files.
+param([ValidateSet('search','media','display','system','shell','quick','apps')][string]$Mode)
+$ErrorActionPreference = 'Stop'
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$in = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)
+$out = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
+function Send($o) { $out.WriteLine((ConvertTo-Json -InputObject $o -Compress -Depth 5)); $out.Flush() }
+
+if ($Mode -eq 'media' -or $Mode -eq 'quick') {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  function Await($op, $type) {
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($op))
+    if (-not $task.Wait(3000)) { throw 'Timed out' }
+    $task.Result
+  }
+}
+if ($Mode -eq 'media') {
+  $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $propsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
+  $streamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+  $manager = Await ($managerType::RequestAsync()) $managerType
+  $artKey = ''; $art = ''
+}
+
+function Get-Media {
+  $s = $manager.GetCurrentSession()
+  if ($null -eq $s) { return @{ active = $false } }
+  $p = Await ($s.TryGetMediaPropertiesAsync()) $propsType
+  $key = "$($s.SourceAppUserModelId)|$($p.Title)|$($p.Artist)"
+  if ($key -ne $script:artKey) {
+    $script:artKey = $key; $script:art = ''
+    try {
+      if ($null -ne $p.Thumbnail) {
+        $stream = Await ($p.Thumbnail.OpenReadAsync()) $streamType
+        $net = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
+        $mem = New-Object System.IO.MemoryStream
+        $net.CopyTo($mem)
+        if ($mem.Length -gt 0 -and $mem.Length -lt 3000000) { $script:art = [Convert]::ToBase64String($mem.ToArray()) }
+        $net.Dispose()
+      }
+    } catch { }
+  }
+  @{ active = $true; title = "$($p.Title)"; artist = "$($p.Artist)"; playing = ("$($s.GetPlaybackInfo().PlaybackStatus)" -eq 'Playing'); key = $key; art = $script:art }
+}
+
+function Search-Index($words, $limit) {
+  $where = @("SCOPE='file:'")
+  foreach ($w in $words) {
+    $safe = $w -replace "[^\p{L}\p{Nd}\-_ ]", ' '
+    if ($safe.Trim()) { $where += "CONTAINS(System.Search.Contents, '""$($safe.Trim())*""')" }
+  }
+  if ($where.Count -lt 2) { return @() }
+  $conn = New-Object -ComObject ADODB.Connection
+  $rows = New-Object System.Collections.ArrayList
+  try {
+    $conn.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+    $rs = $conn.Execute("SELECT TOP $([int]$limit) System.ItemPathDisplay FROM SystemIndex WHERE " + ($where -join ' AND ') + ' ORDER BY System.DateModified DESC')
+    while (-not $rs.EOF) { [void]$rows.Add("$($rs.Fields.Item(0).Value)"); $rs.MoveNext() }
+  } finally { try { $conn.Close() } catch { } }
+  return $rows.ToArray()
+}
+
+if ($Mode -eq 'display') {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class DaybarDisplay {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct DEVMODE {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+    public ushort dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+    public uint dmFields;
+    public int dmPositionX, dmPositionY;
+    public uint dmDisplayOrientation, dmDisplayFixedOutput;
+    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+    public ushort dmLogPixels;
+    public uint dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency, dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct DISPLAY_DEVICE {
+    public int cb;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+    public int StateFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+  }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevicesW(string dev, uint i, ref DISPLAY_DEVICE d, uint flags);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsExW(string dev, int mode, ref DEVMODE m, uint flags);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string dev, ref DEVMODE m, IntPtr hwnd, uint flags, IntPtr l);
+  static DEVMODE Blank() { DEVMODE m = new DEVMODE(); m.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE)); return m; }
+  public static int Size() { return Marshal.SizeOf(typeof(DEVMODE)); }
+  public static string[] List() {
+    List<string> res = new List<string>();
+    for (uint i = 0; ; i++) {
+      DISPLAY_DEVICE d = new DISPLAY_DEVICE(); d.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+      if (!EnumDisplayDevicesW(null, i, ref d, 0)) break;
+      if ((d.StateFlags & 1) == 0) continue;
+      DEVMODE cur = Blank(), reg = Blank();
+      if (!EnumDisplaySettingsExW(d.DeviceName, -1, ref cur, 0)) continue;
+      EnumDisplaySettingsExW(d.DeviceName, -2, ref reg, 0);
+      List<string> hz = new List<string>(); hz.Add(cur.dmDisplayFrequency.ToString());
+      DEVMODE m = Blank();
+      for (int n = 0; EnumDisplaySettingsExW(d.DeviceName, n, ref m, 0); n++) {
+        if (m.dmPelsWidth == cur.dmPelsWidth && m.dmPelsHeight == cur.dmPelsHeight && m.dmBitsPerPel == cur.dmBitsPerPel && !hz.Contains(m.dmDisplayFrequency.ToString())) hz.Add(m.dmDisplayFrequency.ToString());
+      }
+      res.Add(String.Join("|", new string[] { d.DeviceName, d.DeviceString.Replace("|", " "), cur.dmPositionX.ToString(), cur.dmPositionY.ToString(), cur.dmPelsWidth.ToString(), cur.dmPelsHeight.ToString(), cur.dmBitsPerPel.ToString(), cur.dmDisplayFrequency.ToString(), reg.dmDisplayFrequency.ToString(), String.Join(",", hz.ToArray()) }));
+    }
+    return res.ToArray();
+  }
+  // Only the refresh rate changes. Windows tests it first. Without keep, it isn't saved and a restart undoes it.
+  public static int Set(string dev, uint hz, bool keep) {
+    DEVMODE m = Blank();
+    if (!EnumDisplaySettingsExW(dev, -1, ref m, 0)) return -5;
+    m.dmDisplayFrequency = hz; m.dmFields = 0x400000 | 0x80000 | 0x100000 | 0x40000;
+    int r = ChangeDisplaySettingsExW(dev, ref m, IntPtr.Zero, 2, IntPtr.Zero);
+    if (r != 0) return r;
+    return ChangeDisplaySettingsExW(dev, ref m, IntPtr.Zero, keep ? 1u : 0u, IntPtr.Zero);
+  }
+}
+'@
+}
+
+if ($Mode -eq 'shell') {
+  Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+public static class DaybarShell {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx, cy; }
+  [ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IDesktopWallpaper {
+    void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.LPWStr)] string path);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string id);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetMonitorDevicePathAt(uint i);
+    uint GetMonitorDevicePathCount();
+    RECT GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)] string id);
+    void SetBackgroundColor(uint c);
+    uint GetBackgroundColor();
+    void SetPosition(int p);
+    int GetPosition();
+  }
+  [ComImport, Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD")] class DesktopWallpaper { }
+  [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellItemImageFactory { [PreserveSig] int GetImage(SIZE size, int flags, out IntPtr bmp); }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] static extern void SHCreateItemFromParsingName(string name, IntPtr bc, ref Guid id, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory item);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+  // One line per monitor: x|y|width|height|position|colour|picture. Reads only; nothing is changed.
+  public static string[] Wallpapers() {
+    IDesktopWallpaper w = (IDesktopWallpaper)new DesktopWallpaper(); List<string> res = new List<string>(); int pos = w.GetPosition(); uint c = w.GetBackgroundColor();
+    string col = "#" + (c & 255).ToString("x2") + ((c >> 8) & 255).ToString("x2") + ((c >> 16) & 255).ToString("x2");
+    for (uint i = 0; i < w.GetMonitorDevicePathCount(); i++) {
+      string id = w.GetMonitorDevicePathAt(i); RECT r = w.GetMonitorRECT(id); if (r.right <= r.left) continue;
+      res.Add(String.Join("|", new string[] { r.left.ToString(), r.top.ToString(), (r.right - r.left).ToString(), (r.bottom - r.top).ToString(), pos.ToString(), col, w.GetWallpaper(id) }));
+    }
+    return res.ToArray();
+  }
+  public static string Icon(string app) {
+    Guid g = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"); IShellItemImageFactory f; SHCreateItemFromParsingName("shell:AppsFolder\\" + app, IntPtr.Zero, ref g, out f);
+    SIZE s = new SIZE(); s.cx = 64; s.cy = 64; IntPtr h; if (f.GetImage(s, 4, out h) != 0) return ""; // 4: the icon only
+    try {
+      using (Bitmap b = Image.FromHbitmap(h)) {
+        BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, b.PixelFormat);
+        try { using (Bitmap a = new Bitmap(b.Width, b.Height, d.Stride, PixelFormat.Format32bppPArgb, d.Scan0)) using (MemoryStream m = new MemoryStream()) { a.Save(m, ImageFormat.Png); return Convert.ToBase64String(m.ToArray()); } }
+        finally { b.UnlockBits(d); }
+      }
+    } finally { DeleteObject(h); }
+  }
+}
+'@
+}
+
+if ($Mode -eq 'quick') {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class DaybarQuick {
+  static Guid none = Guid.Empty;
+  [StructLayout(LayoutKind.Sequential)] public struct PKEY { public Guid fmt; public int pid; }
+  [StructLayout(LayoutKind.Explicit, Size = 24)] public struct PVAR { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; }
+  [DllImport("ole32.dll")] static extern int PropVariantClear(ref PVAR v);
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceEnumerator { }
+  [ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")] class PolicyConfigClient { }
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceEnumerator { [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IMMDeviceCollection c); [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice d); [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice d); }
+  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceCollection { [PreserveSig] int GetCount(out uint n); [PreserveSig] int Item(uint i, out IMMDevice d); }
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDevice { [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); [PreserveSig] int OpenPropertyStore(int access, out IPropertyStore s); [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id); [PreserveSig] int GetState(out int s); }
+  [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetAt(int i, out PKEY k); [PreserveSig] int GetValue(ref PKEY k, out PVAR v); }
+  [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioEndpointVolume {
+    [PreserveSig] int RegisterControlChangeNotify(IntPtr n); [PreserveSig] int UnregisterControlChangeNotify(IntPtr n); [PreserveSig] int GetChannelCount(out uint n);
+    [PreserveSig] int SetMasterVolumeLevel(float v, ref Guid c); [PreserveSig] int SetMasterVolumeLevelScalar(float v, ref Guid c); [PreserveSig] int GetMasterVolumeLevel(out float v); [PreserveSig] int GetMasterVolumeLevelScalar(out float v);
+    [PreserveSig] int SetChannelVolumeLevel(uint n, float v, ref Guid c); [PreserveSig] int SetChannelVolumeLevelScalar(uint n, float v, ref Guid c); [PreserveSig] int GetChannelVolumeLevel(uint n, out float v); [PreserveSig] int GetChannelVolumeLevelScalar(uint n, out float v);
+    [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid c); [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m);
+  }
+  [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPolicyConfig { [PreserveSig] int A(); [PreserveSig] int B(); [PreserveSig] int C(); [PreserveSig] int D(); [PreserveSig] int E(); [PreserveSig] int F(); [PreserveSig] int G(); [PreserveSig] int H(); [PreserveSig] int I(); [PreserveSig] int J(); [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role); }
+  [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionManager2 { [PreserveSig] int A(); [PreserveSig] int B(); [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator e); }
+  [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionEnumerator { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetSession(int i, [MarshalAs(UnmanagedType.IUnknown)] out object s); }
+  [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionControl2 { [PreserveSig] int GetState(out int s); [PreserveSig] int A(); [PreserveSig] int B(); [PreserveSig] int C(); [PreserveSig] int D(); [PreserveSig] int E(); [PreserveSig] int F(); [PreserveSig] int G(); [PreserveSig] int H(); [PreserveSig] int I(); [PreserveSig] int J(); [PreserveSig] int GetProcessId(out uint p); [PreserveSig] int IsSystemSoundsSession(); }
+  [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface ISimpleAudioVolume { [PreserveSig] int SetMasterVolume(float v, ref Guid c); [PreserveSig] int GetMasterVolume(out float v); [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid c); [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m); }
+
+  [ComImport, Guid("2A07407E-6497-4A18-9787-32F79BD0D98F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IDeviceTopology { [PreserveSig] int GetConnectorCount(out uint n); [PreserveSig] int GetConnector(uint i, out IConnector c); }
+  [ComImport, Guid("9c2c4058-23f5-41de-877a-df3af236a09e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IConnector { [PreserveSig] int GetKind(out int t); [PreserveSig] int GetDataFlow(out int f); [PreserveSig] int ConnectTo(IConnector c); [PreserveSig] int Disconnect(); [PreserveSig] int IsConnected([MarshalAs(UnmanagedType.Bool)] out bool b); [PreserveSig] int GetConnectedTo(out IConnector c); [PreserveSig] int GetConnectorIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string s); [PreserveSig] int GetDeviceIdConnectedTo([MarshalAs(UnmanagedType.LPWStr)] out string s); }
+  [StructLayout(LayoutKind.Sequential)] public struct KSPROPERTY { public Guid set; public uint id, flags; }
+  [ComImport, Guid("28F54685-06FD-11D2-B27A-00A0C9223196"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IKsControl { [PreserveSig] int KsProperty(ref KSPROPERTY p, uint len, IntPtr data, uint dataLen, out uint got); }
+  // Paired Bluetooth speakers and headphones, with the driver that can connect each one.
+  static List<KeyValuePair<string, KeyValuePair<bool, string>>> Headsets() {
+    List<KeyValuePair<string, KeyValuePair<bool, string>>> res = new List<KeyValuePair<string, KeyValuePair<bool, string>>>(); IMMDeviceCollection c; if (Devices().EnumAudioEndpoints(2, 9, out c) != 0) return res; uint n; c.GetCount(out n);
+    for (uint i = 0; i < n; i++) {
+      IMMDevice d; if (c.Item(i, out d) != 0) continue; IDeviceTopology t = Open<IDeviceTopology>(d); IConnector k; string id; int st; if (t == null || t.GetConnector(0, out k) != 0 || k.GetDeviceIdConnectedTo(out id) != 0 || id == null || id.IndexOf("\\\\?\\bth", StringComparison.OrdinalIgnoreCase) < 0) continue;
+      d.GetState(out st); string name = Name(d); int a = name.IndexOf('('), b = name.LastIndexOf(')'); if (a >= 0 && b > a + 1) name = name.Substring(a + 1, b - a - 1); foreach (string end in new string[] { " Hands-Free AG Audio", " Hands-Free", " Stereo" }) if (name.EndsWith(end, StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - end.Length);
+      res.Add(new KeyValuePair<string, KeyValuePair<bool, string>>(Clean(name), new KeyValuePair<bool, string>(st == 1, id)));
+    }
+    return res;
+  }
+  // Lines: connected|name
+  public static string[] BtAudio() { Dictionary<string, bool> d = new Dictionary<string, bool>(); foreach (KeyValuePair<string, KeyValuePair<bool, string>> x in Headsets()) { bool on; d.TryGetValue(x.Key, out on); d[x.Key] = on || x.Value.Key; } List<string> l = new List<string>(); foreach (KeyValuePair<string, bool> x in d) l.Add((x.Value ? "1" : "0") + "|" + x.Key); return l.ToArray(); }
+  public static bool BtConnect(string name, bool on) {
+    bool any = false; foreach (KeyValuePair<string, KeyValuePair<bool, string>> x in Headsets()) if (x.Key == name) { IMMDevice d; if (Devices().GetDevice(x.Value.Value, out d) != 0) continue; IKsControl k = Open<IKsControl>(d); if (k == null) continue; KSPROPERTY p = new KSPROPERTY(); p.set = new Guid("7FA06C40-B8F6-4C7E-8556-E8C33A12E54D"); p.id = on ? 0u : 1u; p.flags = 1; uint got; if (k.KsProperty(ref p, (uint)Marshal.SizeOf(typeof(KSPROPERTY)), IntPtr.Zero, 0, out got) >= 0) any = true; }
+    return any;
+  }
+  static IMMDeviceEnumerator Devices() { return (IMMDeviceEnumerator)new DeviceEnumerator(); }
+  static T Open<T>(IMMDevice d) where T : class { Guid g = typeof(T).GUID; object o; return d.Activate(ref g, 23, IntPtr.Zero, out o) == 0 ? o as T : null; }
+  static string Name(IMMDevice d) { IPropertyStore s; if (d.OpenPropertyStore(0, out s) != 0) return "Audio device"; PKEY k = new PKEY(); k.fmt = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"); k.pid = 14; PVAR v; if (s.GetValue(ref k, out v) != 0) return "Audio device"; string n = v.vt == 31 ? Marshal.PtrToStringUni(v.p) : "Audio device"; PropVariantClear(ref v); return n; }
+  static string Clean(string s) { return (s ?? "").Replace("|", " ").Replace("\r", " ").Replace("\n", " "); }
+  // flow 0 is output, 1 is input. Lines: default|muted|volume|id|name
+  public static string[] Audio(int flow) {
+    List<string> res = new List<string>(); IMMDeviceEnumerator e = Devices(); IMMDevice def; string did = ""; if (e.GetDefaultAudioEndpoint(flow, 1, out def) == 0 && def != null) def.GetId(out did);
+    IMMDeviceCollection c; if (e.EnumAudioEndpoints(flow, 1, out c) != 0) return res.ToArray(); uint n; c.GetCount(out n);
+    for (uint i = 0; i < n; i++) { IMMDevice d; if (c.Item(i, out d) != 0) continue; string id; d.GetId(out id); float v = 0; bool m = false; if (id == did) { IAudioEndpointVolume a = Open<IAudioEndpointVolume>(d); if (a != null) { a.GetMasterVolumeLevelScalar(out v); a.GetMute(out m); } } res.Add((id == did ? "1" : "0") + "|" + (m ? "1" : "0") + "|" + Math.Round(v * 100) + "|" + id + "|" + Clean(Name(d))); }
+    return res.ToArray();
+  }
+  static IAudioEndpointVolume Volume(int flow) { IMMDevice d; return Devices().GetDefaultAudioEndpoint(flow, 1, out d) == 0 ? Open<IAudioEndpointVolume>(d) : null; }
+  public static bool SetVolume(int flow, int pct) { IAudioEndpointVolume a = Volume(flow); if (a == null) return false; bool ok = a.SetMasterVolumeLevelScalar(Math.Max(0, Math.Min(100, pct)) / 100f, ref none) == 0; if (pct > 0) a.SetMute(false, ref none); return ok; }
+  public static bool SetMute(int flow, bool m) { IAudioEndpointVolume a = Volume(flow); return a != null && a.SetMute(m, ref none) >= 0; }
+  public static bool SetDevice(string id) { IPolicyConfig p = (IPolicyConfig)new PolicyConfigClient(); bool ok = true; for (int r = 0; r < 3; r++) ok &= p.SetDefaultEndpoint(id, r) == 0; return ok; }
+  static List<KeyValuePair<uint, ISimpleAudioVolume>> Sessions() {
+    List<KeyValuePair<uint, ISimpleAudioVolume>> res = new List<KeyValuePair<uint, ISimpleAudioVolume>>(); IMMDevice d; if (Devices().GetDefaultAudioEndpoint(0, 1, out d) != 0) return res; IAudioSessionManager2 m = Open<IAudioSessionManager2>(d); IAudioSessionEnumerator e; if (m == null || m.GetSessionEnumerator(out e) != 0) return res; int n; e.GetCount(out n);
+    for (int i = 0; i < n; i++) { object o; if (e.GetSession(i, out o) != 0) continue; IAudioSessionControl2 c = o as IAudioSessionControl2; ISimpleAudioVolume v = o as ISimpleAudioVolume; int st; uint pid; if (c == null || v == null || c.GetState(out st) != 0 || st == 2) continue; if (c.IsSystemSoundsSession() == 0) pid = 0; else if (c.GetProcessId(out pid) < 0) continue; res.Add(new KeyValuePair<uint, ISimpleAudioVolume>(pid, v)); }
+    return res;
+  }
+  public static string[] Mixer() { List<string> res = new List<string>(); foreach (KeyValuePair<uint, ISimpleAudioVolume> s in Sessions()) { float v; bool m; s.Value.GetMasterVolume(out v); s.Value.GetMute(out m); res.Add(s.Key + "|" + (m ? "1" : "0") + "|" + Math.Round(v * 100)); } return res.ToArray(); }
+  public static bool SetApp(uint[] pids, int pct) { bool any = false; foreach (KeyValuePair<uint, ISimpleAudioVolume> s in Sessions()) if (Array.IndexOf(pids, s.Key) >= 0) { s.Value.SetMasterVolume(Math.Max(0, Math.Min(100, pct)) / 100f, ref none); if (pct > 0) s.Value.SetMute(false, ref none); any = true; } return any; }
+
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT mon, work; public int flags; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct PHYSICAL { public IntPtr h; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string name; }
+  delegate bool MonitorProc(IntPtr m, IntPtr dc, IntPtr r, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m, ref MONITORINFO i);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, int f);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out RECT r);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr w);
+  [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr w, int i);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder b, int n);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("dxva2.dll")] static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr m, out uint n);
+  [DllImport("dxva2.dll", CharSet = CharSet.Unicode)] static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr m, uint n, [Out] PHYSICAL[] p);
+  [DllImport("dxva2.dll")] static extern bool DestroyPhysicalMonitors(uint n, [In] PHYSICAL[] p);
+  [DllImport("dxva2.dll")] static extern bool GetMonitorBrightness(IntPtr h, out uint min, out uint cur, out uint max);
+  [DllImport("dxva2.dll")] static extern bool SetMonitorBrightness(IntPtr h, uint v);
+  [DllImport("powrprof.dll")] static extern uint PowerGetEffectiveOverlayScheme(out Guid g);
+  [DllImport("powrprof.dll")] static extern uint PowerSetActiveOverlayScheme(Guid g);
+  public static void Aware() { SetProcessDPIAware(); }
+  static List<IntPtr> Monitors() { List<IntPtr> l = new List<IntPtr>(); MonitorProc p = delegate(IntPtr m, IntPtr dc, IntPtr r, IntPtr x) { l.Add(m); return true; }; EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, p, IntPtr.Zero); GC.KeepAlive(p); return l; }
+  // External monitors, over the display cable (DDC/CI). Lines: x|y|percent. pct below 0 only reads.
+  public static string[] Brightness(int x, int y, int pct) {
+    List<string> res = new List<string>();
+    foreach (IntPtr m in Monitors()) {
+      MONITORINFO i = new MONITORINFO(); i.cbSize = Marshal.SizeOf(typeof(MONITORINFO)); GetMonitorInfoW(m, ref i); if (pct >= 0 && (i.mon.left != x || i.mon.top != y)) continue;
+      uint n; if (!GetNumberOfPhysicalMonitorsFromHMONITOR(m, out n) || n == 0) continue; PHYSICAL[] p = new PHYSICAL[n]; if (!GetPhysicalMonitorsFromHMONITOR(m, n, p)) continue;
+      try { uint min, cur, max; if (GetMonitorBrightness(p[0].h, out min, out cur, out max) && max > min) { if (pct >= 0) { cur = min + (uint)Math.Round((max - min) * Math.Min(100, pct) / 100.0); SetMonitorBrightness(p[0].h, cur); } res.Add(i.mon.left + "|" + i.mon.top + "|" + Math.Round((cur - min) * 100.0 / (max - min))); } } finally { DestroyPhysicalMonitors(n, p); }
+    }
+    return res.ToArray();
+  }
+  // Which monitor, if any, is covered by a full-screen app: "x|y" or empty.
+  public static string FullScreen() {
+    IntPtr w = GetForegroundWindow(); if (w == IntPtr.Zero) return ""; StringBuilder b = new StringBuilder(64); GetClassNameW(w, b, 64); string c = b.ToString(); if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "XamlExplorerHostIslandWindow") return "";
+    if (IsZoomed(w) && (GetWindowLongW(w, -16) & 0xC00000) == 0xC00000) return ""; // an ordinary maximized window
+    RECT r; MONITORINFO i = new MONITORINFO(); i.cbSize = Marshal.SizeOf(typeof(MONITORINFO)); if (!GetWindowRect(w, out r) || !GetMonitorInfoW(MonitorFromWindow(w, 2), ref i)) return "";
+    return r.left <= i.mon.left && r.top <= i.mon.top && r.right >= i.mon.right && r.bottom >= i.mon.bottom ? i.mon.left + "|" + i.mon.top : "";
+  }
+  static readonly Guid Saver = new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a"), Fast = new Guid("ded574b5-45a0-4f42-8737-46345c09c238");
+  public static string Power() { Guid g; if (PowerGetEffectiveOverlayScheme(out g) != 0) return ""; return g == Saver ? "saver" : g == Fast ? "fast" : "balanced"; }
+  public static bool SetPower(string m) { return PowerSetActiveOverlayScheme(m == "saver" ? Saver : m == "fast" ? Fast : Guid.Empty) == 0; }
+}
+'@
+  try { Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class DaybarMore {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr a, string b, uint f, uint ms, out IntPtr r);
+  public static void Tell(string what) { IntPtr r; SendMessageTimeoutW(new IntPtr(0xffff), 0x1A, IntPtr.Zero, what, 2, 300, out r); }
+  // Which screens are in use: 1 this one, 2 duplicate, 4 extend, 8 second only.
+  [DllImport("user32.dll")] static extern int SetDisplayConfig(uint n, IntPtr p, uint m, IntPtr i, uint flags);
+  [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f, out uint n, out uint m);
+  [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f, ref uint n, IntPtr p, ref uint m, IntPtr i, out uint topology);
+  public static int Project() { uint n, m, t = 0; if (GetDisplayConfigBufferSizes(4, out n, out m) != 0) return 0; IntPtr p = Marshal.AllocHGlobal((int)n * 72 + 72), i = Marshal.AllocHGlobal((int)m * 64 + 64); try { return QueryDisplayConfig(4, ref n, p, ref m, i, out t) == 0 ? (int)t : 0; } finally { Marshal.FreeHGlobal(p); Marshal.FreeHGlobal(i); } }
+  public static bool SetProject(int t) { return (t == 1 || t == 2 || t == 4 || t == 8) && SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, (uint)t | 0x80) == 0; }
+  [StructLayout(LayoutKind.Sequential)] struct STICKY { public uint size, flags; }
+  [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint a, uint b, ref STICKY s, uint f);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool GetFlag(uint a, uint b, out int v, uint f);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SetFlag(uint a, uint b, IntPtr v, uint f);
+  static STICKY Keys() { STICKY s = new STICKY(); s.size = 8; SystemParametersInfoW(0x3A, 8, ref s, 0); return s; }
+  public static bool Sticky() { return (Keys().flags & 1) != 0; }
+  public static bool SetSticky(bool on) { STICKY s = Keys(); s.flags = on ? s.flags | 1u : s.flags & ~1u; return SystemParametersInfoW(0x3B, 8, ref s, 3); }
+  public static bool Motion() { int v; return GetFlag(0x1042, 0, out v, 0) && v != 0; }
+  public static bool SetMotion(bool on) { return SetFlag(0x1043, 0, new IntPtr(on ? 1 : 0), 3); }
+  // Minutes before the screen turns off or the PC sleeps, while plugged in.
+  [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr g);
+  [DllImport("powrprof.dll")] static extern uint PowerReadACValueIndex(IntPtr root, IntPtr g, ref Guid sub, ref Guid set, out uint v);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+  public static int Idle(bool sleep) { Guid sub = new Guid(sleep ? "238c9fa8-0aad-41ed-83f4-97be242c8f20" : "7516b95f-f776-4464-8c53-06167f40cc99"), set = new Guid(sleep ? "29f6c1db-86da-48c5-9fdb-f2b67b1f44da" : "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e"); IntPtr g; if (PowerGetActiveScheme(IntPtr.Zero, out g) != 0) return -1; try { uint v; return PowerReadACValueIndex(IntPtr.Zero, g, ref sub, ref set, out v) == 0 ? (int)(v / 60) : -1; } finally { LocalFree(g); } }
+  /* ---- power menu ---- */
+  [DllImport("powrprof.dll")] static extern byte IsPwrSuspendAllowed();
+  [DllImport("powrprof.dll")] static extern byte IsPwrHibernateAllowed();
+  [DllImport("powrprof.dll")] static extern int CallNtPowerInformation(int level, IntPtr i, uint il, IntPtr o, uint ol);
+  [DllImport("powrprof.dll", SetLastError = true)] static extern byte SetSuspendState(byte hibernate, byte force, byte noWake);
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+  [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSDisconnectSession(IntPtr server, int session, bool wait);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValueW(string s, string n, out long id);
+  [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PRIV { public uint count; public long id; public uint attr; }
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr t, bool off, ref PRIV p, uint n, IntPtr old, IntPtr got);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern uint InitiateShutdownW(string machine, string msg, uint grace, uint flags, uint reason);
+  // Newer laptops have no classic sleep; they rest with the screen off instead.
+  static bool Modern() { IntPtr p = Marshal.AllocHGlobal(128); try { return CallNtPowerInformation(4, IntPtr.Zero, 0, p, 76) == 0 && Marshal.ReadByte(p, 20) != 0; } finally { Marshal.FreeHGlobal(p); } }
+  public static bool CanSleep() { return IsPwrSuspendAllowed() != 0 || Modern(); }
+  public static bool CanHibernate() { return IsPwrHibernateAllowed() != 0; }
+  public static bool ScreensOff() { return PostMessageW(new IntPtr(0xffff), 0x112, new IntPtr(0xF170), new IntPtr(2)); }
+  public static bool Sleep(bool deep) { return !deep && Modern() ? ScreensOff() : SetSuspendState((byte)(deep ? 1 : 0), 0, 0) != 0; }
+  public static bool SwitchUser() { return WTSDisconnectSession(IntPtr.Zero, -1, false); }
+  // Installs waiting updates on the way. Nothing is forced, so apps can still ask about unsaved work.
+  public static bool UpdateAnd(bool restart) { IntPtr t; if (!OpenProcessToken(GetCurrentProcess(), 0x28, out t)) return false; try { PRIV p = new PRIV(); p.count = 1; p.attr = 2; if (!LookupPrivilegeValueW(null, "SeShutdownPrivilege", out p.id) || !AdjustTokenPrivileges(t, false, ref p, 0, IntPtr.Zero, IntPtr.Zero)) return false; } finally { CloseHandle(t); } return InitiateShutdownW(null, null, 0, 0x40u | (restart ? 0x4u : 0x8u), 0x80000000) == 0; }
+  // Saved Wi-Fi networks only. Looking for new ones needs location permission, so Daybar doesn't.
+  [DllImport("wlanapi.dll")] static extern uint WlanOpenHandle(uint v, IntPtr x, out uint got, out IntPtr h);
+  [DllImport("wlanapi.dll")] static extern uint WlanCloseHandle(IntPtr h, IntPtr x);
+  [DllImport("wlanapi.dll")] static extern uint WlanEnumInterfaces(IntPtr h, IntPtr x, out IntPtr l);
+  [DllImport("wlanapi.dll")] static extern uint WlanGetProfileList(IntPtr h, ref Guid i, IntPtr x, out IntPtr l);
+  [DllImport("wlanapi.dll")] static extern void WlanFreeMemory(IntPtr p);
+  [DllImport("wlanapi.dll")] static extern uint WlanDisconnect(IntPtr h, ref Guid i, IntPtr x);
+  [StructLayout(LayoutKind.Sequential)] struct CONNECT { public int mode; [MarshalAs(UnmanagedType.LPWStr)] public string profile; public IntPtr ssid, bssid; public int kind; public uint flags; }
+  [DllImport("wlanapi.dll")] static extern uint WlanConnect(IntPtr h, ref Guid i, ref CONNECT c, IntPtr x);
+  static bool Adapter(IntPtr h, out Guid g) { g = Guid.Empty; IntPtr l; if (WlanEnumInterfaces(h, IntPtr.Zero, out l) != 0) return false; try { if (Marshal.ReadInt32(l) < 1) return false; g = (Guid)Marshal.PtrToStructure(new IntPtr(l.ToInt64() + 8), typeof(Guid)); return true; } finally { WlanFreeMemory(l); } }
+  public static string[] Networks() {
+    List<string> res = new List<string>(); uint v; IntPtr h, l; Guid g; if (WlanOpenHandle(2, IntPtr.Zero, out v, out h) != 0) return res.ToArray();
+    try { if (Adapter(h, out g) && WlanGetProfileList(h, ref g, IntPtr.Zero, out l) == 0) { try { int n = Marshal.ReadInt32(l); for (int i = 0; i < n; i++) res.Add(Marshal.PtrToStringUni(new IntPtr(l.ToInt64() + 8 + 516L * i))); } finally { WlanFreeMemory(l); } } } finally { WlanCloseHandle(h, IntPtr.Zero); } return res.ToArray();
+  }
+  // An empty name disconnects.
+  public static bool Join(string name) { uint v; IntPtr h; Guid g; if (WlanOpenHandle(2, IntPtr.Zero, out v, out h) != 0) return false; try { if (!Adapter(h, out g)) return false; if (string.IsNullOrEmpty(name)) return WlanDisconnect(h, ref g, IntPtr.Zero) == 0; CONNECT c = new CONNECT(); c.mode = 0; c.profile = name; c.kind = 3; return WlanConnect(h, ref g, ref c, IntPtr.Zero) == 0; } finally { WlanCloseHandle(h, IntPtr.Zero); } }
+}
+'@ } catch { }
+  try { [DaybarQuick]::Aware() } catch { }
+  try { $radioType = [Windows.Devices.Radios.Radio, Windows.Devices.Radios, ContentType = WindowsRuntime]; $radioAccess = [Windows.Devices.Radios.RadioAccessStatus, Windows.Devices.Radios, ContentType = WindowsRuntime]; $radioList = [System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]] } catch { }
+  try { $netType = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]; $tetherType = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]; $tetherResult = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime] } catch { }
+}
+
+if ($Mode -eq 'apps') {
+  Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class DaybarWindows {
+  delegate bool WindowProc(IntPtr w, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct PKEY { public Guid fmt; public int pid; }
+  [StructLayout(LayoutKind.Explicit, Size = 24)] public struct PVAR { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; }
+  [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetAt(int i, out PKEY k); [PreserveSig] int GetValue(ref PKEY k, out PVAR v); }
+  [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr w, ref Guid id, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore s);
+  [DllImport("ole32.dll")] static extern int PropVariantClear(ref PVAR v);
+  [DllImport("user32.dll")] static extern bool EnumWindows(WindowProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr w);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int c);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr w, int c);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr w);
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr w, WindowProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, uint f);
+  [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int size; public RECT all, work; public uint flags; }
+  [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m, ref MONITORINFO i);
+  delegate bool MonitorProc(IntPtr m, IntPtr dc, IntPtr r, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr w, int c);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
+  [DllImport("user32.dll")] static extern void SwitchToThisWindow(IntPtr w, bool alt);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder b, int n);
+  [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr w, int i);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out RECT r);
+  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr w, IntPtr dc, uint f);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr w, int a, out int v, int n);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int a, bool i, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, int f, StringBuilder b, ref int n);
+  public static void Aware() { SetProcessDPIAware(); }
+  static string Clean(string s) { return (s ?? "").Replace("|", "\u00a6").Replace("\r", " ").Replace("\n", " "); }
+  static string Exe(uint pid) { IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return ""; try { StringBuilder b = new StringBuilder(1024); int n = b.Capacity; return QueryFullProcessImageNameW(h, 0, b, ref n) ? b.ToString() : ""; } finally { CloseHandle(h); } }
+  static string AppId(IntPtr w) { Guid g = typeof(IPropertyStore).GUID; IPropertyStore s; if (SHGetPropertyStoreForWindow(w, ref g, out s) != 0 || s == null) return ""; PKEY k = new PKEY(); k.fmt = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); k.pid = 5; PVAR v; if (s.GetValue(ref k, out v) != 0) return ""; string r = v.vt == 31 ? Marshal.PtrToStringUni(v.p) : ""; PropVariantClear(ref v); Marshal.ReleaseComObject(s); return r; }
+  // The windows the taskbar would show. Lines: handle|state (1 minimized, 2 maximized)|in front|app id|program|title
+  public static string[] List() {
+    List<string> res = new List<string>(); IntPtr front = GetForegroundWindow();
+    WindowProc p = delegate(IntPtr w, IntPtr l) {
+      if (!IsWindowVisible(w)) return true; int ex = GetWindowLongW(w, -20); bool app = (ex & 0x40000) != 0; if (!app && ((ex & 0x80) != 0 || GetWindow(w, 4) != IntPtr.Zero)) return true;
+      int cloaked; if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) return true; StringBuilder t = new StringBuilder(512); if (GetWindowTextW(w, t, 512) == 0) return true;
+      uint pid; GetWindowThreadProcessId(w, out pid); string id = ""; try { id = AppId(w); } catch { }
+      res.Add(w.ToInt64() + "|" + (IsIconic(w) ? 1 : IsZoomed(w) ? 2 : 0) + "|" + (w == front ? 1 : 0) + "|" + Clean(id) + "|" + Clean(Exe(pid)) + "|" + Clean(t.ToString())); return true;
+    };
+    EnumWindows(p, IntPtr.Zero); GC.KeepAlive(p); return res.ToArray();
+  }
+  public static string[] Programs() { Dictionary<string, bool> d = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcesses()) { using (p) { string e = p.Id > 4 ? Exe((uint)p.Id) : ""; if (e != "") d[e] = true; } } return new List<string>(d.Keys).ToArray(); }
+  // A small picture of one window, taken only when its preview is opened. Empty if it is minimized.
+  public static string Picture(long h, int width) {
+    IntPtr w = new IntPtr(h); RECT r; if (!IsWindow(w) || IsIconic(w) || !GetWindowRect(w, out r)) return ""; int W = r.right - r.left, H = r.bottom - r.top; if (W < 40 || H < 40 || W > 12000 || H > 12000) return "";
+    using (Bitmap b = new Bitmap(W, H, PixelFormat.Format32bppRgb)) {
+      using (Graphics g = Graphics.FromImage(b)) { IntPtr dc = g.GetHdc(); bool ok; try { ok = PrintWindow(w, dc, 2); } finally { g.ReleaseHdc(dc); } if (!ok) return ""; }
+      int nw = Math.Min(width, W), nh = Math.Max(1, (int)((long)H * nw / W));
+      using (Bitmap s = new Bitmap(nw, nh, PixelFormat.Format24bppRgb)) { using (Graphics g = Graphics.FromImage(s)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(b, 0, 0, nw, nh); } using (MemoryStream m = new MemoryStream()) { s.Save(m, ImageFormat.Jpeg); return Convert.ToBase64String(m.ToArray()); } }
+    }
+  }
+  // Asks a window to close, exactly as its own X does, so the app can still offer to save.
+  public static bool Close(long h) { IntPtr w = new IntPtr(h); return IsWindow(w) && PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
+  public static bool Show(long h, string how) { IntPtr w = new IntPtr(h); if (!IsWindow(w)) return false; ShowWindowAsync(w, how == "min" ? 6 : how == "max" ? 3 : 9); return true; }
+  // Moves a window to the next monitor, keeping its place and share of the screen.
+  public static bool Move(long h) {
+    IntPtr w = new IntPtr(h); if (!IsWindow(w)) return false; List<IntPtr> l = new List<IntPtr>(); MonitorProc p = delegate(IntPtr m, IntPtr dc, IntPtr r, IntPtr x) { l.Add(m); return true; }; EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, p, IntPtr.Zero); GC.KeepAlive(p); if (l.Count < 2) return false;
+    bool big = IsZoomed(w); if (big || IsIconic(w)) ShowWindow(w, 9); IntPtr at = MonitorFromWindow(w, 2), to = l[(l.IndexOf(at) + 1) % l.Count]; MONITORINFO a = new MONITORINFO(), b = new MONITORINFO(); a.size = b.size = Marshal.SizeOf(typeof(MONITORINFO)); RECT q; if (!GetMonitorInfoW(at, ref a) || !GetMonitorInfoW(to, ref b) || !GetWindowRect(w, out q)) return false;
+    double fx = (double)(b.work.right - b.work.left) / (a.work.right - a.work.left), fy = (double)(b.work.bottom - b.work.top) / (a.work.bottom - a.work.top);
+    bool ok = SetWindowPos(w, IntPtr.Zero, b.work.left + (int)((q.left - a.work.left) * fx), b.work.top + (int)((q.top - a.work.top) * fy), (int)((q.right - q.left) * fx), (int)((q.bottom - q.top) * fy), 0x14); if (big) ShowWindow(w, 3); return ok;
+  }
+  static bool Core(string exe) { string n = Path.GetFileName(exe.Replace('\\', '/')).ToLowerInvariant(); return n == "" || n == "explorer.exe" || n == "applicationframehost.exe" || n == "daybar.exe" || n == "dwm.exe" || n == "winlogon.exe" || n == "csrss.exe"; }
+  static bool Kill(uint pid) { if (pid <= 4 || Core(Exe(pid))) return false; try { using (System.Diagnostics.Process p = System.Diagnostics.Process.GetProcessById((int)pid)) { p.Kill(); return true; } } catch { return false; } }
+  // Ends the program behind a window. Store apps sit inside a shared Windows frame, so the app inside is ended, never the frame.
+  public static bool End(long h) {
+    IntPtr w = new IntPtr(h); uint pid; if (!IsWindow(w)) return false; GetWindowThreadProcessId(w, out pid);
+    if (Exe(pid).EndsWith("\\applicationframehost.exe", StringComparison.OrdinalIgnoreCase)) { uint frame = pid, inner = 0; WindowProc p = delegate(IntPtr c, IntPtr l) { uint x; GetWindowThreadProcessId(c, out x); if (x == frame) return true; inner = x; return false; }; EnumChildWindows(w, p, IntPtr.Zero); GC.KeepAlive(p); pid = inner; }
+    return Kill(pid);
+  }
+  public static bool EndProgram(string path) { bool any = false; foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcesses()) { using (p) { if (p.Id > 4 && string.Equals(Exe((uint)p.Id), path, StringComparison.OrdinalIgnoreCase) && Kill((uint)p.Id)) any = true; } } return any; }
+  public static bool Front(long h) {
+    IntPtr w = new IntPtr(h); if (!IsWindow(w)) return false; if (IsIconic(w)) ShowWindow(w, 9);
+    keybd_event(0xE8, 0, 0, UIntPtr.Zero); keybd_event(0xE8, 0, 2, UIntPtr.Zero); // an unused key: Windows only lets the program with the latest input change the front window
+    if (!SetForegroundWindow(w) || GetForegroundWindow() != w) SwitchToThisWindow(w, true); return true;
+  }
+}
+'@
+  try { [DaybarWindows]::Aware() } catch { }
+  $tabsOk = $false
+  try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+    Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Windows.Automation;
+public static class DaybarTabs {
+  // Finds the row of tabs near the top of a window, looking at the window's own controls before any page
+  // inside it, and giving up after a moment so a heavy page can't hold things up.
+  static List<AutomationElement> Find(long h) {
+    List<AutomationElement> none = new List<AutomationElement>(); AutomationElement root = AutomationElement.FromHandle(new IntPtr(h)); double top = root.Current.BoundingRectangle.Top; TreeWalker walk = TreeWalker.ControlViewWalker; Stopwatch time = Stopwatch.StartNew(); int n = 0;
+    Queue<AutomationElement> first = new Queue<AutomationElement>(), pages = new Queue<AutomationElement>(); first.Enqueue(root); PropertyCondition isTab = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem);
+    while ((first.Count > 0 || pages.Count > 0) && n++ < 2500 && time.ElapsedMilliseconds < 2500) {
+      bool inPage = first.Count == 0; AutomationElement e = inPage ? pages.Dequeue() : first.Dequeue();
+      try {
+        if (e.Current.ControlType == ControlType.Tab && e.Current.BoundingRectangle.Top - top < 120) { AutomationElementCollection c = e.FindAll(TreeScope.Descendants, isTab); if (c.Count > 0) { List<AutomationElement> res = new List<AutomationElement>(); foreach (AutomationElement t in c) res.Add(t); return res; } }
+        for (AutomationElement k = walk.GetFirstChild(e); k != null; k = walk.GetNextSibling(k)) { if (inPage || k.Current.ControlType == ControlType.Document) pages.Enqueue(k); else first.Enqueue(k); }
+      } catch (ElementNotAvailableException) { }
+    }
+    return none;
+  }
+  static string Name(AutomationElement t) { return (t.Current.Name ?? "").Replace("|", "\u00a6").Replace("\r", " ").Replace("\n", " "); }
+  static bool Selected(AutomationElement t) { object p; return t.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p) && ((SelectionItemPattern)p).Current.IsSelected; }
+  // Lines: selected|name
+  public static string[] List(long h) { List<string> res = new List<string>(); foreach (AutomationElement t in Find(h)) { try { res.Add((Selected(t) ? "1" : "0") + "|" + Name(t)); } catch (ElementNotAvailableException) { } if (res.Count >= 200) break; } return res.ToArray(); }
+  static AutomationElement Pick(List<AutomationElement> l, int index, string name) { if (index >= 0 && index < l.Count && Name(l[index]) == name) return l[index]; AutomationElement hit = null; foreach (AutomationElement t in l) if (Name(t) == name) { if (hit != null) return null; hit = t; } return hit; } // two tabs with the same name: don't guess
+  static AutomationElement CloseButton(AutomationElement t) { AutomationElementCollection c = t.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)); foreach (AutomationElement b in c) if ((b.Current.Name ?? "").StartsWith("Close", StringComparison.OrdinalIgnoreCase)) return b; if (c.Count == 1) foreach (AutomationElement b in c) if ((b.Current.Name ?? "").IndexOf("ute", StringComparison.OrdinalIgnoreCase) < 0) return b; return null; }
+  // Presses the tab's own close button. Crowded tabs hide it until they're in front, so those are brought forward first.
+  public static bool Close(long h, int index, string name) {
+    AutomationElement t = Pick(Find(h), index, name); if (t == null) return false; AutomationElement b = CloseButton(t); object p; if (b == null && t.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) { ((SelectionItemPattern)p).Select(); System.Threading.Thread.Sleep(250); b = CloseButton(t); }
+    if (b == null || !b.TryGetCurrentPattern(InvokePattern.Pattern, out p)) return false; ((InvokePattern)p).Invoke(); return true;
+  }
+  public static bool Select(long h, int index, string name) {
+    AutomationElement hit = Pick(Find(h), index, name); if (hit == null) return false; object p; if (hit.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) { ((SelectionItemPattern)p).Select(); return true; } if (hit.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { ((InvokePattern)p).Invoke(); return true; } return false;
+  }
+}
+'@
+    $tabsOk = $true
+  } catch { }
+}
+
+function Get-Radios { Await ($radioType::GetRadiosAsync()) $radioList }
+$themeKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+$nightKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate'
+# Windows has no official night light switch for other apps. Its saved state is 43 bytes when on and 41 when
+# off; anything else means the format has changed, and then Daybar leaves it alone.
+function Get-Night { $d = (Get-ItemProperty -LiteralPath $nightKey -Name Data -ErrorAction Stop).Data; if ($d.Length -eq 43 -and $d[18] -eq 0x15) { $true } elseif ($d.Length -eq 41 -and $d[18] -eq 0x13) { $false } else { $null } }
+function Set-Night([bool]$on) {
+  $now = Get-Night; if ($null -eq $now) { return $false }; if ($now -eq $on) { return $true }
+  $d = [byte[]](Get-ItemProperty -LiteralPath $nightKey -Name Data).Data
+  if ($on) { $n = New-Object byte[] 43; [Array]::Copy($d, 0, $n, 0, 22); [Array]::Copy($d, 23, $n, 25, 18); $n[18] = 0x15; $n[23] = 0x10; $n[24] = 0 } else { $n = New-Object byte[] 41; [Array]::Copy($d, 0, $n, 0, 22); [Array]::Copy($d, 25, $n, 23, 18); $n[18] = 0x13 }
+  for ($i = 10; $i -lt 15; $i++) { if ($n[$i] -ne 0xff) { $n[$i]++; break } }
+  Set-ItemProperty -LiteralPath $nightKey -Name Data -Value $n -Type Binary -ErrorAction Stop; $true
+}
+function Get-PowerOptions { @{ sleep = [DaybarMore]::CanSleep(); hibernate = [DaybarMore]::CanHibernate(); update = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') } }
+function Start-Power([string]$what) {
+  $exe = Join-Path $env:SystemRoot 'System32\shutdown.exe'
+  $go = { param([string]$a) $p = Start-Process -FilePath $exe -ArgumentList $a -WindowStyle Hidden -PassThru -Wait; $p.ExitCode -eq 0 }
+  switch ($what) { # /t 0 without /f lets apps ask about unsaved work
+    'screens'   { [DaybarMore]::ScreensOff() }
+    'sleep'     { [DaybarMore]::Sleep($false) }
+    'hibernate' { [DaybarMore]::Sleep($true) }
+    'switch'    { [DaybarMore]::SwitchUser() }
+    'signout'   { & $go '/l' }
+    'restart'   { & $go '/r /t 0' }
+    'shutdown'  { & $go '/s /hybrid /t 0' }
+    'full'      { & $go '/s /t 0' }
+    'recovery'  { & $go '/r /o /t 0' }
+    'bios'      { try { Start-Process -FilePath $exe -ArgumentList '/r /fw /t 0' -Verb RunAs -WindowStyle Hidden -ErrorAction Stop; $true } catch { $false } }
+    'uprestart' { [DaybarMore]::UpdateAnd($true) }
+    'upshut'    { [DaybarMore]::UpdateAnd($false) }
+    default     { $false }
+  }
+}
+function Get-Near([string]$kind) {
+  if ($kind -eq 'wifi') { return @([DaybarMore]::Networks() | ForEach-Object { @{ name = $_ } }) }
+  $l = @([DaybarQuick]::BtAudio() | ForEach-Object { @{ name = $_.Substring(2); on = ($_[0] -eq '1'); can = $true } })
+  try { # other paired devices, such as mice and controllers, are listed but only Windows can connect them
+    $kindType = [Windows.Devices.Enumeration.DeviceInformationKind, Windows.Devices.Enumeration, ContentType = WindowsRuntime]; $infoType = [Windows.Devices.Enumeration.DeviceInformation, Windows.Devices.Enumeration, ContentType = WindowsRuntime]; $infoList = [Windows.Devices.Enumeration.DeviceInformationCollection, Windows.Devices.Enumeration, ContentType = WindowsRuntime]
+    foreach ($id in '{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}', '{bb7bb05e-5972-42b5-94fc-76eaa7084d49}') {
+      $q = 'System.Devices.Aep.ProtocolId:="' + $id + '" AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True'
+      foreach ($d in (Await ($infoType::FindAllAsync($q, [string[]]@('System.Devices.Aep.IsConnected'), $kindType::AssociationEndpoint)) $infoList)) { $on = $false; foreach ($p in $d.Properties) { if ($p.Key -eq 'System.Devices.Aep.IsConnected') { $on = [bool]$p.Value } }; if ($d.Name -and -not ($l | Where-Object { $_.name -eq $d.Name })) { $l += @{ name = "$($d.Name)"; on = $on; can = $false } } }
+    }
+  } catch { }
+  $l
+}
+function Get-Tether { $p = $netType::GetInternetConnectionProfile(); if ($p) { $tetherType::CreateFromConnectionProfile($p) } }
+function Get-Quick([bool]$slow) {
+  $o = @{ out = @(); inp = @() }
+  try { $o.out = @([DaybarQuick]::Audio(0)); $o.inp = @([DaybarQuick]::Audio(1)) } catch { }
+  try { $o.mixer = @([DaybarQuick]::Mixer() | ForEach-Object { $q = $_ -split '\|'; $n = if ($q[0] -eq '0') { 'System sounds' } else { $pr = Get-Process -Id $q[0] -ErrorAction SilentlyContinue; if ($pr) { try { if ($pr.MainModule.FileVersionInfo.FileDescription) { "$($pr.MainModule.FileVersionInfo.FileDescription)" } else { $pr.ProcessName } } catch { $pr.ProcessName } } }; if ($n) { @{ pid = [int]$q[0]; muted = ($q[1] -eq '1'); vol = [int]$q[2]; name = $n } } }) } catch { }
+  try { $o.power = [DaybarQuick]::Power() } catch { }
+  try { $o.night = Get-Night } catch { }
+  try { $o.dark = ((Get-ItemProperty -LiteralPath $themeKey -ErrorAction Stop).AppsUseLightTheme -eq 0) } catch { }
+  try { $o.project = [DaybarMore]::Project(); $o.sticky = [DaybarMore]::Sticky(); $o.motion = [DaybarMore]::Motion(); $o.off = [DaybarMore]::Idle($false); $o.sleep = [DaybarMore]::Idle($true) } catch { }
+  try { foreach ($x in (Get-Radios)) { $k = "$($x.Kind)"; if ($k -eq 'WiFi' -or $k -eq 'Bluetooth') { $o[$k.ToLower()] = "$($x.State)" } } } catch { }
+  try { $p = $netType::GetInternetConnectionProfile(); if ($p) { $o.net = "$($p.ProfileName)"; $o.wireless = [bool]$p.IsWlanConnectionProfile; if ($p.IsWlanConnectionProfile) { $o.bars = [int]$p.GetSignalBars() } } } catch { }
+  try { $t = Get-Tether; if ($t) { $o.hotspot = "$($t.TetheringOperationalState)" } } catch { }
+  try { $b = Get-CimInstance Win32_Battery | Select-Object -First 1; if ($b) { $o.battery = [int]$b.EstimatedChargeRemaining; $o.charging = ($b.BatteryStatus -ne 1) } } catch { }
+  if ($slow) {
+    try { $o.bright = @([DaybarQuick]::Brightness(0, 0, -1)) } catch { }
+    try { $w = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1; if ($w) { $o.panel = [int]$w.CurrentBrightness } } catch { }
+  }
+  $o
+}
+function Set-Quick($r) {
+  switch ($r.what) {
+    'volume'  { [DaybarQuick]::SetVolume([int]$r.flow, [int]$r.value) }
+    'mute'    { [DaybarQuick]::SetMute([int]$r.flow, [bool]$r.value) }
+    'device'  { [DaybarQuick]::SetDevice([string]$r.value) }
+    'app'     { [DaybarQuick]::SetApp([uint32[]]@($r.pids), [int]$r.value) }
+    'bright'  { @([DaybarQuick]::Brightness([int]$r.x, [int]$r.y, [int]$r.value)).Count -gt 0 }
+    'panel'   { $m = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1; Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]0; Brightness = [byte]$r.value } | Out-Null; $true }
+    'power'   { [DaybarQuick]::SetPower([string]$r.value) }
+    'night'   { Set-Night ([bool]$r.value) }
+    'dark'    { foreach ($n in 'AppsUseLightTheme', 'SystemUsesLightTheme') { Set-ItemProperty -LiteralPath $themeKey -Name $n -Value $(if ($r.value) { 0 } else { 1 }) -Type DWord -ErrorAction Stop }; [DaybarMore]::Tell('ImmersiveColorSet'); $true }
+    'project' { [DaybarMore]::SetProject([int]$r.value) }
+    'sticky'  { [DaybarMore]::SetSticky([bool]$r.value) }
+    'motion'  { [DaybarMore]::SetMotion([bool]$r.value) }
+    'off'     { & powercfg.exe /change monitor-timeout-ac ([int]$r.value) | Out-Null; $LASTEXITCODE -eq 0 }
+    'sleep'   { & powercfg.exe /change standby-timeout-ac ([int]$r.value) | Out-Null; $LASTEXITCODE -eq 0 }
+    'join'    { [DaybarMore]::Join([string]$r.value) }
