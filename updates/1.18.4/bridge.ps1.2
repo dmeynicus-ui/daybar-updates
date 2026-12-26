@@ -1,0 +1,128 @@
+= [uint32]0; Brightness = [byte]$r.value } | Out-Null; $true }
+    'power'   { [DaybarQuick]::SetPower([string]$r.value) }
+    'night'   { Set-Night ([bool]$r.value) }
+    'dark'    { foreach ($n in 'AppsUseLightTheme', 'SystemUsesLightTheme') { Set-ItemProperty -LiteralPath $themeKey -Name $n -Value $(if ($r.value) { 0 } else { 1 }) -Type DWord -ErrorAction Stop }; [DaybarMore]::Tell('ImmersiveColorSet'); $true }
+    'project' { [DaybarMore]::SetProject([int]$r.value) }
+    'sticky'  { [DaybarMore]::SetSticky([bool]$r.value) }
+    'motion'  { [DaybarMore]::SetMotion([bool]$r.value) }
+    'off'     { & powercfg.exe /change monitor-timeout-ac ([int]$r.value) | Out-Null; $LASTEXITCODE -eq 0 }
+    'sleep'   { & powercfg.exe /change standby-timeout-ac ([int]$r.value) | Out-Null; $LASTEXITCODE -eq 0 }
+    'join'    { [DaybarMore]::Join([string]$r.value) }
+    'bt'      { [DaybarQuick]::BtConnect([string]$r.name, [bool]$r.value) }
+    'tool'    { if ($r.value -eq 'magnify' -or $r.value -eq 'osk') { Start-Process "$($r.value).exe"; $true } else { $false } }
+    'radio'   { [void](Await ($radioType::RequestAccessAsync()) $radioAccess); $ok = $false; foreach ($x in (Get-Radios)) { if (@($r.kinds) -contains "$($x.Kind)") { $s = if ($r.value) { 'On' } else { 'Off' }; if ("$(Await ($x.SetStateAsync($s)) $radioAccess)" -eq 'Allowed') { $ok = $true } } }; $ok }
+    'hotspot' { $t = Get-Tether; if (-not $t) { $false } else { $op = if ($r.value) { $t.StartTetheringAsync() } else { $t.StopTetheringAsync() }; "$((Await $op $tetherResult).Status)" -eq 'Success' } }
+  }
+}
+# Notifications in the Windows notification centre, including those Phone Link mirrors. Read only
+# when the pane is open, never stored, and only through the permission Windows gives for this.
+$listener = $null
+function Get-Listener {
+  if ($null -eq $script:listener) {
+    $lt = [Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications, ContentType = WindowsRuntime]; $script:listenerAccess = [Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus, Windows.UI.Notifications, ContentType = WindowsRuntime]
+    [void][Windows.UI.Notifications.UserNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]; [void][Windows.UI.Notifications.NotificationKinds, Windows.UI.Notifications, ContentType = WindowsRuntime]; [void][Windows.UI.Notifications.KnownNotificationBindings, Windows.UI.Notifications, ContentType = WindowsRuntime]
+    $script:listener = $lt::Current
+  }
+  $script:listener
+}
+function Get-Notices {
+  $l = Get-Listener; $st = "$($l.GetAccessStatus())"
+  if ($st -eq 'Unspecified') { try { $st = "$(Await ($l.RequestAccessAsync()) $script:listenerAccess)" } catch { } }
+  if ($st -ne 'Allowed') { return @{ access = $st; items = @() } }
+  $list = Await ($l.GetNotificationsAsync([Windows.UI.Notifications.NotificationKinds]::Toast)) ([System.Collections.Generic.IReadOnlyList[Windows.UI.Notifications.UserNotification]])
+  $items = @(foreach ($n in $list) {
+    try {
+      $text = @(); $b = $n.Notification.Visual.GetBinding([Windows.UI.Notifications.KnownNotificationBindings]::ToastGeneric); if ($b) { foreach ($e in $b.GetTextElements()) { if ($e.Text) { $text += "$($e.Text)" } } }
+      $app = ''; $id = ''; try { $app = "$($n.AppInfo.DisplayInfo.DisplayName)"; $id = "$($n.AppInfo.AppUserModelId)" } catch { }
+      @{ id = [string]$n.Id; app = $app; aumid = $id; t = [int64]$n.CreationTime.ToUnixTimeMilliseconds(); text = $text }
+    } catch { }
+  })
+  @{ access = $st; items = $items }
+}
+
+$cpuLast = @{}; $cpuAt = [DateTime]::UtcNow; $netLast = $null; $gpuName = $null
+function Get-System {
+  $o = @{}
+  try {
+    $g = Get-CimInstance -Query "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine WHERE UtilizationPercentage > 0"
+    $byType = @{}
+    foreach ($e in $g) { $t = ($e.Name -split 'engtype_')[-1]; $byType[$t] = [double]$byType[$t] + $e.UtilizationPercentage }
+    $top = ($byType.Values | Measure-Object -Maximum).Maximum
+    $o.gpu = [math]::Min(100, [double]$top)
+    if ($null -eq $script:gpuName) { $script:gpuName = "$((Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1).Name)" }
+    $o.gpuName = $script:gpuName
+  } catch { }
+  try {
+    $down = 0; $up = 0
+    foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+      if ("$($n.OperationalStatus)" -eq 'Up' -and "$($n.NetworkInterfaceType)" -notin 'Loopback', 'Tunnel') { $s = $n.GetIPv4Statistics(); $down += $s.BytesReceived; $up += $s.BytesSent }
+    }
+    $now = [DateTime]::UtcNow
+    if ($script:netLast) { $sec = ($now - $script:netLast.at).TotalSeconds; if ($sec -gt 0) { $o.down = [math]::Max(0, ($down - $script:netLast.down) / $sec); $o.up = [math]::Max(0, ($up - $script:netLast.up) / $sec) } }
+    $script:netLast = @{ at = $now; down = $down; up = $up }
+  } catch { }
+  try { $o.disks = @([System.IO.DriveInfo]::GetDrives() | Where-Object { "$($_.DriveType)" -eq 'Fixed' -and $_.IsReady } | ForEach-Object { @{ name = $_.Name.TrimEnd('\'); free = $_.AvailableFreeSpace; size = $_.TotalSize } }) } catch { }
+  try { $b = Get-CimInstance Win32_Battery | Select-Object -First 1; if ($b) { $o.battery = [int]$b.EstimatedChargeRemaining; $o.charging = ($b.BatteryStatus -ne 1) } } catch { }
+  try {
+    $now = [DateTime]::UtcNow; $sec = ($now - $script:cpuAt).TotalSeconds; $next = @{}; $sum = @{}
+    foreach ($p in Get-Process) {
+      if ($p.Id -eq 0 -or $p.Id -eq $PID) { continue }
+      $c = [double]$p.CPU; $next[$p.Id] = $c
+      if (-not $sum.ContainsKey($p.ProcessName)) { $sum[$p.ProcessName] = @{ name = $p.ProcessName; mem = 0; cpu = 0 } }
+      $sum[$p.ProcessName].mem += $p.WorkingSet64
+      if ($script:cpuLast.ContainsKey($p.Id) -and $sec -gt 0) { $sum[$p.ProcessName].cpu += [math]::Max(0, ($c - $script:cpuLast[$p.Id]) / $sec / [Environment]::ProcessorCount * 100) }
+    }
+    $script:cpuLast = $next; $script:cpuAt = $now
+    $o.apps = @(@($sum.Values | Sort-Object { $_.cpu } -Descending | Select-Object -First 5) + @($sum.Values | Sort-Object { $_.mem } -Descending | Select-Object -First 5))
+  } catch { }
+  $o
+}
+
+while ($null -ne ($line = $in.ReadLine())) {
+  $r = $null
+  try {
+    $r = $line | ConvertFrom-Json
+    switch ($r.cmd) {
+      'search' { $data = @(Search-Index $r.words $r.limit) }
+      'state'  { $data = Get-Media }
+      'list'   { $data = @([DaybarDisplay]::List()) }
+      'set'    { $data = [DaybarDisplay]::Set([string]$r.name, [uint32]$r.hz, [bool]$r.keep) }
+      'system' { $data = Get-System }
+      'wallpaper' { $data = @([DaybarShell]::Wallpapers()) }
+      'icon'   { $data = [DaybarShell]::Icon([string]$r.app) }
+      'apps'   { $data = @(Get-StartApps | ForEach-Object { @{ name = $_.Name; id = $_.AppID } }) }
+      'windows' { $data = @{ windows = @([DaybarWindows]::List()); programs = $(if ($r.programs) { @([DaybarWindows]::Programs()) } else { $null }) } }
+      'tabs'   { $data = $(if ($tabsOk) { @([DaybarTabs]::List([int64]$r.h)) } else { @() }) }
+      'picture' { $data = [DaybarWindows]::Picture([int64]$r.h, 480) }
+      'front'  { $ok = $true; if ($r.tab -and $tabsOk) { $ok = [DaybarTabs]::Select([int64]$r.h, [int]$r.index, [string]$r.tab) }; $data = ([DaybarWindows]::Front([int64]$r.h)) -and $ok }
+      'close'  { $data = [DaybarWindows]::Close([int64]$r.h) }
+      'show'   { $data = [DaybarWindows]::Show([int64]$r.h, [string]$r.how) }
+      'move'   { $data = [DaybarWindows]::Move([int64]$r.h) }
+      'end'    { $data = $(if ($r.path) { [DaybarWindows]::EndProgram([string]$r.path) } else { [DaybarWindows]::End([int64]$r.h) }) }
+      'closetab' { $data = $(if ($tabsOk) { [DaybarTabs]::Close([int64]$r.h, [int]$r.index, [string]$r.tab) } else { $false }) }
+      'admin'  { $i = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder').ParseName([string]$r.app); $data = [bool]$i; if ($i) { $i.InvokeVerb('runas') } }
+      'full'   { $data = [DaybarQuick]::FullScreen() }
+      'quick'  { $data = Get-Quick ([bool]$r.slow) }
+      'near'   { $data = @(Get-Near ([string]$r.kind)) }
+      'poweroptions' { $data = Get-PowerOptions }
+      'dopower' { $data = [bool](Start-Power ([string]$r.what)) }
+      'setq'   { $data = [bool](Set-Quick $r | Select-Object -Last 1) }
+      'notices' { $data = Get-Notices }
+      'dismiss' { $l = Get-Listener; if ($r.all) { $l.ClearNotifications() } else { foreach ($i in @($r.ids)) { $l.RemoveNotification([uint32]$i) } }; $data = $true }
+      'sink'   { foreach ($h in @($r.windows)) { [void][DaybarSink]::Down([int64]$h) }; $data = $true }
+      'fonts'  { $data = @((New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }) }
+      default  {
+        $s = $manager.GetCurrentSession()
+        if ($null -ne $s) {
+          $op = switch ($r.cmd) { 'play' { $s.TryPlayAsync() } 'pause' { $s.TryPauseAsync() } 'next' { $s.TrySkipNextAsync() } 'prev' { $s.TrySkipPreviousAsync() } }
+          if ($op) { [void](Await $op ([bool])) }
+        }
+        $data = Get-Media
+      }
+    }
+    Send @{ id = $r.id; ok = $true; data = $data }
+  } catch {
+    $id = if ($r) { $r.id } else { 0 }
+    Send @{ id = $id; ok = $false; error = "$($_.Exception.Message)" }
+  }
+}

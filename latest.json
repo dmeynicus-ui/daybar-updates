@@ -1,18 +1,21 @@
 {
- "version": "1.18.1",
+ "version": "1.18.4",
  "shell": 1,
  "notes": [
-  "Fixes monitor warm-up: a monitor could stay stuck at the warm-up rate if Windows refused the change back. Daybar now keeps trying until it works.",
-  "Automatic warm-up no longer gives up when Windows is slow to answer after starting or waking.",
-  "A warm-up carries on after sleep, and is undone properly if Daybar was cut off in the middle of one."
+  "Panes stay behind your open windows. Turn on \"Keep panes above other windows\" in Settings, Panes, to have them on top again.",
+  "Weather: save up to 10 places and switch between them. The first one is shown in the bar.",
+  "Weather: warnings, watches and statements appear at the top of the pane, from Environment Canada or the US National Weather Service.",
+  "Spotify: playlists and covers show right away at startup, then update in the background.",
+  "Spotify: covers no longer flicker, long playlists load more smoothly, and the song and buttons update sooner.",
+  "Spotify: missing album art and covers are tried again. Playlist names and covers are kept in the Daybar data folder until you disconnect."
  ],
  "files": [
   {
    "name": "app.js",
-   "sha": "f3b5a059a7d68d4493ba357c0ee9a46f9f1351d0811a1bf353c0a9eb57f57bcb",
+   "sha": "98ec47c4eab7246f32dc27f4f86fe44e37f1cd19ee5d0267edb70a4ac1aac29c",
    "parts": [
-    "updates/1.18.0/app.js.1",
-    "updates/1.18.0/app.js.2"
+    "updates/1.18.4/app.js.1",
+    "updates/1.18.4/app.js.2"
    ]
   },
   {
@@ -24,10 +27,10 @@
   },
   {
    "name": "bridge.ps1",
-   "sha": "7d9a9c610e05d272c2ed8c3e04d49af1b608f5acfe713c425b33c0c358408d36",
+   "sha": "cca0d052515fe97502a995baddd9285e3f932090117ef7b4c10e5ec4fd296d5b",
    "parts": [
-    "updates/1.18.0/bridge.ps1.1",
-    "updates/1.18.0/bridge.ps1.2"
+    "updates/1.18.4/bridge.ps1.1",
+    "updates/1.18.4/bridge.ps1.2"
    ]
   },
   {
@@ -95,16 +98,16 @@
   },
   {
    "name": "launch.js",
-   "sha": "1223863074f6438332d44aa2ac04e1318e8b645406b5f41eb4f090ceb574bfb1",
+   "sha": "c44cd6b1e17767d4dff3496318106631806f18bfbfcd80647334427206b0d5e3",
    "parts": [
-    "updates/1.18.0/launch.js"
+    "updates/1.18.4/launch.js"
    ]
   },
   {
    "name": "main.js",
-   "sha": "0671cf00b9980d525911d5980813014c87a46df6ba9d2996a6763fef47365dac",
+   "sha": "4287dfa2a58f30665c8c3c54e3ba246a4e3ca9f226af51302721bf1f0f572d70",
    "parts": [
-    "updates/1.18.1/main.js"
+    "updates/1.18.4/main.js"
    ]
   },
   {
@@ -165,9 +168,9 @@
   },
   {
    "name": "spotify.js",
-   "sha": "6eb8135914379d0b002bd3d8783bbc625f78cc56b0ae99cadafb44755f888c88",
+   "sha": "d93b1171df48126c0e778679cac55892531f3c9fc8009eea26b0b881a9f93bf3",
    "parts": [
-    "updates/1.18.0/spotify.js"
+    "updates/1.18.4/spotify.js"
    ]
   },
   {
@@ -179,9 +182,9 @@
   },
   {
    "name": "style.css",
-   "sha": "0926e931886e3c91fd921d306d643e054777802499b1441c990b253de0dbffa9",
+   "sha": "784d621838d50b556c311dd2b65d495649e0d693c71c653afd752e2876e44335",
    "parts": [
-    "updates/1.18.0/style.css"
+    "updates/1.18.4/style.css"
    ]
   },
   {
@@ -207,18 +210,18 @@
   },
   {
    "name": "weather.js",
-   "sha": "73dd235c17268aca2d69890eb2c8dd216fd27442ff96c26845d7c1bed8dc5bbd",
+   "sha": "093dcbc0dc5f8431f54c63ecae50769d5eb97a02054b29fa2d78d317cb2d05ec",
    "parts": [
-    "updates/1.18.0/weather.js"
+    "updates/1.18.4/weather.js"
    ]
   },
   {
    "name": "widgets.js",
-   "sha": "599abe8fcb84cde123e29f7ec86a55e95a45b78edadc3538a06a2f7dc49cfc91",
+   "sha": "f395c7b16720e683a2b81e28cc0bde65e9b01c062ab9dcb2dba3b4cb387253ed",
    "parts": [
-    "updates/1.18.1/widgets.js"
+    "updates/1.18.4/widgets.js"
    ]
   }
  ],
- "sig": "iZyPgGBBDXiqYF8HdEdaAgHiJi6yCrQwfi3hOkzNlHn3CtBgn6Rf1C5UAoIDzXo86Y7SgWhMXrVpms+g75ahBQ=="
+ "sig": "G5Ga47SHtkvoDiVjg6sfkdJWiYTAYEDaoUywrVggWyzNl9nG8/AsztU2YsailONmblmRAtK5QWw+EWnSH9GYDA=="
 }

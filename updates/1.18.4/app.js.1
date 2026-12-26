@@ -1,0 +1,316 @@
+'use strict';
+const C = Core, api = window.daybar, $ = s => document.querySelector(s);
+const Q = new URLSearchParams(location.search), ROLE = Q.get('role') || 'bar', KIND = Q.get('kind') || '', LEAD = ROLE === 'bar', ISBAR = LEAD || ROLE === 'mirror';
+const NAMES = { calendar: 'Calendar', tasks: 'Tasks', system: 'System', spotify: 'Spotify', news: 'News', files: 'Files', apps: 'Apps', links: 'Links', weather: 'Weather', quick: 'Quick settings', notices: 'Notifications', econ: 'Economic calendar' }, VERT = () => document.body.classList.contains('vert');
+const CATS = ['blue', 'coral', 'lilac', 'green', 'sand'], S0 = 6, S1 = 24; // hours on the day strip
+const DEF = { onTop: true, topSet: false, stepAside: true, idle: { mode: 'slim', onlyMin: true, delay: 3 }, showNotes: true, runShelf: true, spotEarly: false, quiet: [], paneOpacity: {}, runPics: true, startup: false, shortcut: 'Control+Shift+Space', focus: 25, rest: 5, musicBreaks: false, base: '#12322f', accent: '#f5b83d', opacity: 100, showTimer: true, showMedia: true, showPower: true, bar: null, autoUpdate: true, edgeDrag: true, paneFinish: {}, h24: false, side: 'right', newsOff: [], alerts: { src: [], words: '' }, warm: {}, okRates: [], colors: 'mine', design: null, font: '', textSize: 100, titles: true, winKey: true, taskbarWas: null, place: null, places: [], units: 'c', scroll: { style: 'stack', dir: 'auto', speed: 'normal', loop: false }, flip: { style: 'slide', dir: 'side', speed: 'normal', loop: false, dots: true, size: 'medium' }, keys: {}, minTabs: true, showKeys: true };
+const KEYS = { calendar: 'Control+Alt+1', tasks: 'Control+Alt+2', files: 'Control+Alt+3', spotify: 'Control+Alt+4', system: 'Control+Alt+5', news: 'Control+Alt+6', apps: 'Control+Alt+7', links: 'Control+Alt+8', weather: 'Control+Alt+9', quick: 'Control+Alt+Q', notices: 'Control+Alt+N', econ: 'Control+Alt+E', bar: 'Control+Alt+B', all: 'Control+Alt+0', prompt: 'Control+Alt+K' };
+const keyOf = k => ({ ...KEYS, ...D.settings.keys })[k];
+const DESIGN = { opacity: 100, finish: 'plain', radius: 12, edge: 'none' };
+const design = k => { // one style for both unless they are split; a pane can have its own finish and opacity
+  const s = D.settings, d = s.design || {}, { frost, ...own } = (d.split && k === 'pane' ? d.pane : d.bar) || {}, o = { ...DESIGN, opacity: s.opacity ?? 100, ...(frost && { finish: 'frost' }), ...own }; if (!FINISH[o.finish]) o.finish = 'plain';
+  if (k === 'pane' && KIND) { const a = (s.paneOpacity || {})[KIND], f = (s.paneFinish || {})[KIND]; if (a) o.opacity = a; if (FINISH[f]) o.finish = f; } return o; };
+const FINISH = { plain: ['Plain', 'Text stays solid. Below about 60% opacity, it can be hard to read over a busy wallpaper.'], frost: ['Frosted glass', 'A soft blur of your wallpaper, not of other windows. Lower the opacity to see more of it.'], mica: ['Mica', 'A gentle wash of your wallpaper\u2019s colours, like Windows 11 apps. It stays at least 70% solid.'], clear: ['Clear glass', 'A light sheen across the pane. Lower the opacity to see what is behind.'], gradient: ['Gradient', 'Your background colour, warming towards your accent.'], aurora: ['Aurora', 'Soft patches of your accent and two cooler colours.'], metal: ['Brushed metal', 'Fine lines with a soft highlight.'], carbon: ['Carbon fibre', 'A small woven pattern.'], paper: ['Paper', 'A light grain.'], dots: ['Dot grid', 'Small dots, like a notebook page.'] };
+// The pattern drawn over a pane's colour. Kept faint, so text stays readable. `small` is for the samples in settings.
+function texture(id, t, small) {
+  const W = a => `rgba(255,255,255,${a})`, L = a => t.dark ? W(a) : `rgba(0,0,0,${a})`, H = (c, a) => c + Math.round(a * 255).toString(16).padStart(2, '0'), full = small ? '' : ' 0 0/100vw 100vh fixed', pin = small ? '' : ' fixed';
+  return { clear: `linear-gradient(118deg,${W(.15)},${W(.03)} 28%,${W(0)} 55%,${W(.07)})${full}`, gradient: `linear-gradient(155deg,${H(t.lamp, 0)} 25%,${H(t.lamp, .2)})${full}`, aurora: `radial-gradient(circle at 12% 8%,${H(t.lamp, .2)},transparent 48%)${full},radial-gradient(circle at 92% 28%,${H(C.mix(t.lamp, '#7fb8ff', .8), .2)},transparent 50%)${full},radial-gradient(circle at 45% 105%,${H(C.mix(t.lamp, '#b18cff', .75), .2)},transparent 55%)${full}`,
+    metal: `linear-gradient(100deg,transparent 18%,${W(.1)} 42%,transparent 68%)${full},repeating-linear-gradient(0deg,${L(.05)} 0 1px,transparent 1px 3px)${pin}`, carbon: `repeating-linear-gradient(45deg,rgba(0,0,0,.16) 0 2px,transparent 2px 5px)${pin},repeating-linear-gradient(-45deg,${W(.05)} 0 2px,transparent 2px 5px)${pin}`, dots: `radial-gradient(circle,${L(.15)} 1px,transparent 1.5px) 0 0/14px 14px${pin}`,
+    paper: `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 ${+t.dark} 0 0 0 0 ${+t.dark} 0 0 0 0 ${+t.dark} .5 0 0 0 -.14"/></filter><rect width="180" height="180" filter="url(#n)" opacity=".5"/></svg>`)}") 0 0/180px 180px${pin}` }[id] || 'linear-gradient(transparent,transparent)';
+}
+const sample = (id, t) => ({ background: `${id === 'frost' ? `linear-gradient(130deg,${t.lamp}66,transparent 60%),` : id === 'mica' ? `linear-gradient(130deg,${t.lamp}2e,transparent),` : ''}${texture(id, t, true)}, ${t.moss}` });
+const THEMES = [['Pine', '#12322f', '#f5b83d'], ['Harbour', '#17274a', '#ff9d7a'], ['Plum', '#38203f', '#8fe0c0'], ['Graphite', '#2b2e33', '#7cc4ff'], ['Paper', '#eef1f4', '#c2410c'], ['High contrast', '#000000', '#ffe600']];
+let D = { tasks: [], events: [], sessions: [], opened: {}, settings: { ...DEF }, timer: null, pins: [], links: [], apps: [], resumeMusic: false };
+let ui = { panel: null, view: 'week', date: new Date(), tag: null, showDone: false, edit: null, q: '', hits: [], sel: 0 };
+let media = { active: false }, art = '', notified = new Set(), dragTask = null, LOOK = {}, GEO = null, FONTS = null, keyOk = false, BAD = [], WX = null, QS = null, NT = null, SLIM = false, PANES = null, picked = null, toastT, shortcutOk = true, canStartup = false, PL = null, tab = 'General', NEWS = null, SP = {}, RATES = null;
+
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className = v;
+    else if (k === 'style') Object.assign(e.style, v); else if (['value', 'checked', 'disabled', 'draggable'].includes(k)) e[k] = v; else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat(3).filter(k => k != null && k !== false).map(k => k.nodeType ? k : String(k))); return e;
+}
+const ICON = { warn: 'M12 4.500 20.500 19h-17zM12 10v4.500M12 16.800v.01', power: 'M12 3.500v8M7 6.800a7.500 7.500 0 1 0 10 0', max: 'M6 6h12v12H6z', dots: 'M4.500 12h1M11.500 12h1M18.500 12h1', min: 'M6 17h12', up: 'M6 15l6-6 6 6', out: 'M7 17 17 7M9 7h8v8', grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', pin: 'M9 3h6l-1 6 4 4H6l4-4zM12 13v8', shuffle: 'M3 7h4l9 10h5M3 17h4l3-3.3M13 9.300l3-2.300h5M18 4l3 3-3 3M18 14l3 3-3 3', refresh: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6', pop: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', play: 'M7 4.5v15l12-7.5z', pause: 'M8 5v14M16 5v14', next: 'M5 5v14l10-7zM19 5v14', prev: 'M19 5v14L9 12zM5 5v14', stop: 'M6 6h12v12H6z', find: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 21 21', list: 'M4 7l2 2 3-4M4 16l2 2 3-4M13 7h7M13 17h7', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', x: 'M6 6l12 12M18 6 6 18', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', folder: 'M3 6h6l2 3h10v10H3z', copy: 'M8 8h12v12H8zM4 16V4h12', plus: 'M12 5v14M5 12h14', pen: 'M4 20l1-5L16 4l4 4L9 19z', note: 'M9 18V5l10-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z' };
+function icon(n) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICON[n] || QI[n.slice(1)]); s.append(p); return s; }
+const ib = (n, label, fn, cls = '') => h('button', { class: 'icon ' + cls, 'aria-label': label, title: label, onclick: e => { e.stopPropagation(); fn(e); } }, icon(n));
+
+let saveT; function save(quiet) { if (quiet) { api.save(D, true); return; } clearTimeout(saveT); saveT = setTimeout(() => { saveT = null; api.save(D); }, 0); }
+// Another window changed something: keep the objects this window already holds and update them in place.
+function sync(n) {
+  const spot = () => JSON.stringify([D.pins, D.settings.spotEarly]), was = spot(); // all the Spotify pane shows of the saved data
+  const list = (a, b) => { const by = new Map(a.map(x => [x.id, x])); return b.map(x => { const o = by.get(x.id); if (!o) return x; for (const k in o) if (!(k in x)) delete o[k]; return Object.assign(o, x); }); };
+  D.tasks = list(D.tasks, n.tasks); D.events = list(D.events, n.events); D.sessions = n.sessions; D.opened = n.opened; D.pins = n.pins || []; D.links = list(D.links, n.links || []); D.apps = list(D.apps, n.apps || []); D.resumeMusic = n.resumeMusic; Object.assign(D.settings, n.settings);
+  const t = D.timer; D.timer = n.timer; if (t && n.timer && t.since === n.timer.since) n.timer.seen = Math.max(t.seen, n.timer.seen);
+  applyLook(); const a = document.activeElement; if (ui.edit || (a && a.closest('#panel') && /INPUT|SELECT/.test(a.tagName)) || ROLE === 'files' || ROLE === 'launch' || KIND === 'files' || (KIND === 'spotify' && spot() === was)) renderBar(); else render();
+  if (ROLE === 'widget') paneHead();
+}
+let roomT;
+function toast(msg, undo) { const t = $('#toast'); if (ISBAR) api.hold(undo ? 7000 : 4500); if (VERT() && !ui.panel) { api.resize(true); clearTimeout(roomT); roomT = setTimeout(() => { if (!ui.panel) api.resize(false); }, undo ? 7000 : 4500); } // the upright bar is too narrow for messages
+  t.replaceChildren(h('span', {}, msg), undo ? h('button', { onclick: () => { undo(); t.hidden = true; } }, 'Undo') : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, undo ? 7000 : 4500); }
+const mins = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+const dateName = (d, long) => d.toLocaleDateString('en-CA', { weekday: long ? 'long' : 'short', month: long ? 'long' : 'short', day: 'numeric' });
+const when = o => o.allDay ? dateName(C.parse(o.start)) : `${dateName(C.parse(o.start))}, ${C.fmtTime(C.parse(o.start))} to ${C.fmtTime(C.parse(o.end))}`;
+const repName = r => !r ? '' : r.byday && r.byday.join() === '1,2,3,4,5' ? 'every weekday' : `every ${r.interval > 1 ? r.interval + ' ' : ''}${{ daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' }[r.freq]}${r.interval > 1 ? 's' : ''}${r.byday && r.byday.length > 1 ? ' on ' + r.byday.map(d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ') : ''}`;
+const dayEvents = d => C.expand(D.events, C.midnight(d), C.addDays(C.midnight(d), 1));
+
+async function openPanel(p, force) {
+  if (!ISBAR) return;
+  const next = !force && ui.panel === p ? null : p; ui.panel = next; ui.edit = null; if (!next && VERT()) $('#toast').hidden = true;
+  const r = await api.resize(!!next); document.body.classList.toggle('up', r.up); document.body.classList.toggle('open', !!next); $('#panel').hidden = !next; render();
+}
+
+/* ---- data actions ---- */
+function addTask(text, files = []) { const tags = [...text.matchAll(/(?:^|\s)#([\p{L}\d_-]+)/gu)].map(m => m[1].toLowerCase()), title = text.replace(/(^|\s)#[\p{L}\d_-]+/gu, ' ').replace(/\s+/g, ' ').trim(); if (!title) return null; const t = { id: C.uid(), title, tags, files, done: false, created: Date.now() }; D.tasks.push(t); save(); return t; }
+function addEvent(o) { const e = { id: C.uid(), title: o.title || 'Untitled', start: o.start, end: o.end, allDay: !!o.allDay, cat: o.cat || 'blue', remind: o.remind !== undefined ? o.remind : o.allDay ? null : 10, repeat: o.repeat || null, exdates: [] }; D.events.push(e); save(); return e; }
+function removeFrom(key, item, label) { const i = D[key].indexOf(item); if (i < 0) return; D[key].splice(i, 1); save(); render(); toast(label, () => { D[key].splice(i, 0, item); save(); render(); }); }
+
+/* ---- timer ---- */
+const left = () => { const t = D.timer; return !t ? D.settings.focus * 60000 : t.pausedLeft != null ? t.pausedLeft : Math.max(0, t.endsAt - Date.now()); };
+const taskOf = t => t && D.tasks.find(x => x.id === t.taskId);
+function logFocus(end) { const t = D.timer; if (t.mode === 'focus' && t.pausedLeft == null && end - t.since > 10000) { const k = taskOf(t); D.sessions.push({ taskId: t.taskId, title: k ? k.title : '', start: t.since, end }); } }
+function startTimer(mode, taskId = null) { if (D.timer) logFocus(Date.now()); const ms = (mode === 'focus' ? D.settings.focus : D.settings.rest) * 60000, n = Date.now(); D.timer = { mode, taskId, since: n, endsAt: n + ms, seen: n, pausedLeft: null }; if (mode === 'focus' && D.resumeMusic) { D.resumeMusic = false; api.media('play'); } if (mode === 'break' && D.settings.musicBreaks && media.playing) { D.resumeMusic = true; api.media('pause'); } save(); render(); }
+function toggleTimer() { const t = D.timer; if (!t) return startTimer('focus'); if (t.pausedLeft != null) { t.since = t.seen = Date.now(); t.endsAt = t.since + t.pausedLeft; t.pausedLeft = null; } else { const l = left(); logFocus(Date.now()); t.pausedLeft = l; } save(); render(); }
+function stopTimer() { logFocus(Date.now()); D.timer = null; save(); render(); }
+function checkTimer() {
+  const t = D.timer, n = Date.now(); if (!t || t.pausedLeft != null) return;
+  if (n - t.seen > 120000) { logFocus(Math.min(t.seen, t.endsAt)); if (n > t.endsAt) { D.timer = null; save(); render(); return; } t.since = n; } // PC slept or the app was closed: don't count that time
+  t.seen = n; if (n % 30000 < 1000) save(true);
+  if (n < t.endsAt) return;
+  logFocus(t.endsAt); const k = taskOf(t);
+  if (t.mode === 'focus') { D.timer = { ...t, since: n, pausedLeft: 0 }; startTimer('break', t.taskId); api.notify('Focus session finished', `${k ? k.title + '. ' : ''}Break for ${D.settings.rest} minutes.`); }
+  else { D.timer = null; save(); render(); api.notify('Break finished', 'Start the next session when you are ready.'); }
+}
+const focusOn = d => { const a = +C.midnight(d), b = +C.addDays(C.midnight(d), 1); return D.sessions.reduce((s, x) => s + Math.max(0, Math.min(x.end, b) - Math.max(x.start, a)), 0); };
+const focusFor = id => D.sessions.reduce((s, x) => s + (x.taskId === id ? x.end - x.start : 0), 0);
+
+/* ---- bar ---- */
+function stripMin(e, el) { const r = el.getBoundingClientRect(), f = VERT() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width; return Math.min(S1 * 60 - 30, Math.max(S0 * 60, Math.round((S0 * 60 + f * (S1 - S0) * 60) / 15) * 15)); }
+function blockTime(t, min) { const d = C.midnight(new Date()), at = m => C.iso(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m)); const e = addEvent({ title: t.title, start: at(min), end: at(Math.min(min + 60, 1439)), cat: 'sand' }); render(); toast(`Blocked ${C.fmtTime(C.parse(e.start))} for ${t.title}`, () => { D.events = D.events.filter(x => x !== e); save(); render(); }); }
+function strip(now) {
+  const V = VERT(), P = V ? 'top' : 'left', L = V ? 'height' : 'width'; // time runs down the upright bar
+  const pct = d => ((d - C.midnight(now)) / 3600000 - S0) / (S1 - S0) * 100, clip = x => Math.min(100, Math.max(0, x)), el = h('div', { class: 'strip', role: 'button', tabindex: 0, 'aria-label': "Today's schedule. Open calendar.", onclick: () => { if (SLIM) return; ui.date = new Date(); ui.view = 'day'; openPanel('calendar'); }, onkeydown: e => { if (e.key === 'Enter') el.click(); } });
+  for (let i = S0; i < S1; i += 3) el.append(i > S0 ? h('i', { style: { [P]: pct(C.midnight(now).getTime() + i * 3600000) + '%' } }) : '');
+  const evs = dayEvents(now).filter(o => !o.allDay);
+  for (let i = S0; i < S1; i += 3) { const a = +C.midnight(now) + i * 3600000; if (!evs.some(o => o.start < a + 3600000 && o.end > a)) el.append(h('u', { style: { [P]: pct(a) + '%' } }, C.opts.h24 ? i : `${i % 12 || 12}${i < 12 ? 'a' : 'p'}`)); }
+  for (const o of evs) { const a = clip(pct(o.start)), b = clip(pct(o.end)); if (b > a) el.append(h('div', { class: 'ev ' + o.ev.cat, title: `${o.ev.title}, ${C.fmtTime(o.start)} to ${C.fmtTime(o.end)}`, style: { [P]: a + '%', [L]: `calc(${b - a}% - 1px)` } }, o.ev.title)); }
+  const live = D.timer && D.timer.mode === 'focus' && D.timer.pausedLeft == null ? [{ start: D.timer.since, end: +now }] : [];
+  for (const s of [...D.sessions.filter(x => x.end > C.midnight(now)), ...live]) { const a = clip(pct(s.start)), b = clip(pct(s.end)); if (b > a) el.append(h('div', { class: 'done', title: `Focused${s.title ? ' on ' + s.title : ''}, ${mins(s.end - s.start)}`, style: { [P]: a + '%', [L]: b - a + '%' } })); }
+  const n = pct(now); if (n > 0) el.append(h('div', { class: 'past', style: { [L]: clip(n) + '%' } }), h('div', { class: 'now', style: { [P]: `calc(${clip(n)}% - 1px)` } }));
+  const drop = h('div', { class: 'drop', hidden: true }); el.append(drop);
+  el.addEventListener('dragover', e => { if (!dragTask && ![...e.dataTransfer.types].includes('application/x-daybar-task')) return; e.preventDefault(); const m = stripMin(e, el); drop.hidden = false; drop.style[P] = Math.min(88, (m / 60 - S0) / (S1 - S0) * 100) + '%'; drop.textContent = C.fmtTime(new Date(2000, 0, 1, 0, m)); });
+  el.addEventListener('dragleave', () => { drop.hidden = true; });
+  el.addEventListener('drop', e => { e.preventDefault(); const t = dragTask || D.tasks.find(x => x.id === e.dataTransfer.getData('application/x-daybar-task')); drop.hidden = true; dragTask = null; if (t) blockTime(t, stripMin(e, el)); });
+  return el;
+}
+function nextUp(now) {
+  const all = C.expand(D.events, now, C.addDays(C.midnight(now), 2)), cur = all.find(o => !o.allDay && o.start <= now), nx = all.find(o => !o.allDay && o.start > now), day = all.find(o => o.allDay && o.start <= now);
+  if (nx && nx.start - now < 3600000) return `${nx.ev.title} in ${Math.max(1, Math.ceil((nx.start - now) / 60000))} min`;
+  if (cur) return `${cur.ev.title} until ${C.fmtTime(cur.end)}`;
+  if (nx) return `${nx.ev.title} ${C.ymd(nx.start) === C.ymd(now) ? '' : 'tomorrow '}at ${C.fmtTime(nx.start)}`;
+  return day ? `${day.ev.title}, all day` : 'Nothing else scheduled today or tomorrow';
+}
+const clockText = ms => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${C.p2(s % 60)}`; };
+// The slim version: the time, today's strip, and the timer while it runs.
+function slimBar() { const now = new Date(), t = D.timer, run = t && t.pausedLeft == null; $('#bar').replaceChildren(...(VERT() ? [strip(now)] : [h('b', {}, C.fmtTime(now)), strip(now), run ? h('span', { class: 'left' }, clockText(left())) : ''])); $('#bar').onclick = () => { if (SLIM) api.hold(1500); }; }
+// What's on the bar, in order. Settings always stays, so there's a way back.
+const BARS = { clock: 'Clock and date', day: 'Today\u2019s schedule', timer: 'Focus timer', media: 'Music controls', weather: 'Weather', stats: 'Processor and memory', volume: 'Volume', notices: 'Notifications', news: 'Latest headline', econ: 'Next market event', quick: 'Quick settings', search: 'Search', tasks: 'Tasks', panes: 'Arrange panes', settings: 'Settings', power: 'Power' }, BARDEF = ['clock', 'day', 'timer', 'media', 'search', 'tasks', 'panes', 'settings', 'power'];
+function barList() { const s = D.settings, l = Array.isArray(s.bar) ? [...new Set(s.bar)].filter(k => BARS[k]) : BARDEF.filter(k => !(k === 'timer' && !s.showTimer) && !(k === 'media' && !s.showMedia) && !(k === 'power' && !s.showPower)); if (!l.includes('settings')) l.push('settings'); return l; }
+let BARFULL = false, barPoll = null;
+function pollBar() { const want = barList().includes('stats') && !SLIM; if (!want) { clearInterval(barPoll); barPoll = null; } else if (!barPoll) { const go = async () => { try { SYS = await api.system(); } catch { return; } const e = $('#bar .stats'); if (e && SYS) e.replaceWith(barExtras().stats()); }; barPoll = setInterval(go, 3000); go(); } }
+function barExtras() {
+  const open = k => () => api.widget(k, true), two = (cls, label, title, fn, a, b, pic) => h('button', { class: 'chip ' + cls, 'aria-label': label, title, onclick: fn }, pic || '', h('span', {}, h('b', {}, a), b ? h('span', { class: 'dim' }, b) : ''));
+  return {
+    weather: () => { const n = WX && WX.data && WX.data.now, f = D.settings.units === 'f', T = v => v == null ? '\u2013' : Math.round(f ? v * 9 / 5 + 32 : v) + '\u00b0'; return n ? two('sky1', 'Weather', `${(WXT[n.code] || ['Weather'])[0]}. Feels like ${T(n.feels)}.`, open('weather'), T(n.temp), '', sky(n.code, n.day)) : two('sky1', 'Weather', D.settings.place ? 'Getting the forecast' : 'Choose a place in the Weather pane', open('weather'), '\u2013', '', sky(3, true)); },
+    stats: () => { const s = SYS, p = v => v == null ? '\u2013' : Math.round(v) + '%'; return h('button', { class: 'chip stats', 'aria-label': 'Processor and memory', title: 'Processor and memory', onclick: open('system') }, h('span', {}, h('span', { class: 'dim' }, 'CPU '), h('b', {}, p(s && s.cpu))), h('span', {}, h('span', { class: 'dim' }, 'Mem '), h('b', {}, p(s && s.mem / s.memAll * 100)))); },
+    volume: () => { const o = QS && QS.data && QS.data.out.find(x => x.def), b = h('button', { class: 'chip vol', disabled: !o, 'aria-label': o && o.muted ? 'Unmute sound' : 'Mute sound', title: o ? `${o.name}. Scroll to change the volume.` : 'No sound device found', onclick: () => { o.muted = !o.muted; qSet({ what: 'mute', flow: 0, value: o.muted }, 'sound'); renderBar(); } }, icon(o && o.muted ? 'qmute' : 'qvol'), h('b', {}, o ? String(o.vol) : '\u2013')); b.addEventListener('wheel', e => { if (!o) return; e.preventDefault(); o.vol = Math.min(100, Math.max(0, o.vol + (e.deltaY < 0 ? 2 : -2))); qSet({ what: 'volume', flow: 0, value: o.vol }, 'sound'); b.querySelector('b').textContent = o.vol; }, { passive: false }); return b; },
+    notices: () => { const n = NT && NT.access === 'Allowed' ? NT.items.length : 0; return h('div', { class: 'badge' }, ib('qbell', 'Notifications', open('notices')), n ? h('em', { style: { textAlign: 'center', pointerEvents: 'none', fontStyle: 'normal' } }, n > 99 ? '99+' : n) : ''); },
+    news: () => { const x = NEWS && [...(NEWS.items || [])].sort((a, b) => b.t - a.t)[0]; return h('button', { class: 'headline', 'aria-label': 'Latest headline', title: x ? x.title : 'Latest headline', onclick: open('news') }, h('span', { class: 'dim' }, x ? `${((NEWS.sources || []).find(q => q.id === x.src) || {}).name || 'News'}, ${ago(x.t)}` : 'News'), h('span', { class: 'hl' }, x ? x.title : 'Waiting for headlines')); },
+    econ: () => { const x = nextEvent(); return h('button', { class: 'chip econ', 'aria-label': 'Next market event', title: x ? `${land(x.country)}: ${x.title}. ${IMPACT[x.level]}, ${until(x.t)}.` : 'No high or medium events left this week for your countries', onclick: open('econ') }, impactIcon(x ? x.level : 'Holiday'), h('span', {}, h('b', {}, x ? `${landCode(x.country)} ${C.fmtTime(new Date(x.t))}` : 'None left'), h('span', { class: 'dim' }, x ? (C.ymd(new Date(x.t)) === C.ymd(new Date()) ? until(x.t) : dayLabel(x.t).split(',')[0]) : 'this week'))); },
+    quick: () => ib('qwifi', 'Quick settings', open('quick'))
+  };
+}
+function barTab() {
+  const s = D.settings, l = barList(), rest = Object.keys(BARS).filter(k => !l.includes(k)), put = (n, msg) => { const old = s.bar; s.bar = n; save(); render(); if (msg) toast(msg, () => { s.bar = old; save(); render(); }); }, go = (k, to) => { const n = l.filter(x => x !== k); n.splice(Math.max(0, Math.min(n.length, to)), 0, k); put(n); const b = $(`.barrow[data-k="${k}"] button:not(:disabled)`); if (b) b.focus({ preventScroll: true }); };
+  return [h('h2', {}, 'On the bar'), h('div', { class: 'dim' }, 'Drag to change the order, or use the arrows. The bar updates as you go.'), BARFULL ? h('div', { class: 'note' }, 'The bar is full, so some items are cut off. Take one off, or make the bar bigger under Position.') : '',
+    h('div', { class: 'barrows' }, l.map((k, i) => { const e = h('div', { class: 'barrow row', 'data-k': k, draggable: true, ondragstart: ev => { ev.dataTransfer.setData('application/x-daybar-item', k); ev.dataTransfer.effectAllowed = 'move'; }, ondragover: ev => { if ([...ev.dataTransfer.types].includes('application/x-daybar-item')) { ev.preventDefault(); e.classList.add('over'); } }, ondragleave: () => e.classList.remove('over'), ondrop: ev => { ev.preventDefault(); const q = ev.dataTransfer.getData('application/x-daybar-item'); if (BARS[q] && q !== k) go(q, i); else e.classList.remove('over'); } },
+      h('span', { class: 'grow' }, BARS[k]), ...[['up', 'earlier', i - 1, !i], ['qdown', 'later', i + 1, i === l.length - 1]].map(([ic, w, to, off]) => { const b = ib(ic, `Move ${BARS[k]} ${w}`, () => go(k, to)); b.disabled = off; return b; }), k === 'settings' ? h('span', { class: 'dim stay' }, 'Always on') : ib('x', `Take ${BARS[k]} off the bar`, () => put(l.filter(x => x !== k), `${BARS[k]} taken off`))); return e; })),
+    rest.length ? [h('h2', {}, 'Add to the bar'), h('div', { class: 'row wrap adds' }, rest.map(k => h('button', { style: fill, 'aria-label': `Add ${BARS[k]}`, onclick: () => put([...l.slice(0, Math.max(0, l.findIndex(x => ['search', 'tasks', 'panes', 'settings', 'power'].includes(x)))), k, ...l.slice(Math.max(0, l.findIndex(x => ['search', 'tasks', 'panes', 'settings', 'power'].includes(x))))]) }, icon('plus'), ' ', BARS[k])))] : '',
+    h('div', { class: 'dim' }, 'Weather, headlines, volume and notifications work here even if their pane is hidden.'), h('div', { class: 'row' }, h('button', { style: fill, onclick: () => put(null, 'Bar reset') }, 'Reset the bar'))];
+}
+function renderBar() {
+  if (!ISBAR) return;
+  if (dragTask) return; // keep the drop target steady
+  document.body.classList.toggle('slim', SLIM); if (SLIM) return slimBar();
+  const now = new Date(), t = D.timer, open = D.tasks.filter(x => !x.done).length, run = t && t.pausedLeft == null, focusId = document.activeElement && document.activeElement.closest('#bar') && document.activeElement.getAttribute('aria-label');
+  const m = media.active ? [h('button', { class: 'art', 'aria-label': 'Show Spotify pane', title: 'Show Spotify pane', onclick: () => api.widget('spotify', true) }, art ? h('img', { src: art, alt: '' }) : h('div', { class: 'noart' }, icon('note'))), h('div', { class: 't grow' }, h('div', { class: 'cut', title: media.title }, media.title || 'Unknown title'), h('div', { class: 'cut dim' }, media.artist)), ib(media.playing ? 'pause' : 'play', media.playing ? 'Pause music' : 'Play music', () => { media.playing = !media.playing; api.media(media.playing ? 'play' : 'pause'); renderBar(); }), ib('next', 'Next track', () => api.media('next'))]
+    : [h('button', { class: 'art', 'aria-label': 'Show Spotify pane', title: 'Show Spotify pane', onclick: () => api.widget('spotify', true) }, h('div', { class: 'noart dim' }, icon('note'))), h('div', { class: 't dim grow' }, media.unavailable ? 'Media controls unavailable' : 'Nothing playing')];
+  const make = {
+    clock: () => h('button', { class: 'clock', 'aria-label': 'Open calendar', onclick: () => { ui.date = new Date(); openPanel('calendar'); } }, h('b', {}, C.fmtTime(now).replace(/ .m/, '').replace(/^(\d+)$/, '$1:00')), h('span', {}, dateName(now))),
+    day: () => h('div', { class: 'day' }, h('div', { class: 'next cut' }, nextUp(now)), strip(now)),
+    timer: () => h('div', { class: 'timer' + (run ? ' on' : '') }, h('button', { class: 'left', 'aria-label': 'Open tasks and timer', title: t ? (t.mode === 'break' ? 'Break' : (taskOf(t) || {}).title || 'Focus session') : 'Focus timer', onclick: () => openPanel('tasks') }, clockText(left())), ib(run ? 'pause' : 'play', run ? 'Pause timer' : 'Start timer', toggleTimer)),
+    media: () => h('div', { class: 'media' }, m), ...barExtras(),
+    search: () => ib('find', 'Search', () => api.launch()),
+    tasks: () => h('div', { class: 'badge' }, ib('list', 'Tasks', () => openPanel('tasks'), ui.panel === 'tasks' ? 'cur' : ''), open ? h('em', { style: { textAlign: 'center', pointerEvents: 'none', fontStyle: 'normal' } }, open) : ''),
+    panes: () => ib('grid', 'Arrange panes', () => { const on = ui.panel === 'settings' && tab === 'Panes'; tab = 'Panes'; picked = null; openPanel(on ? null : 'settings', true); }, ui.panel === 'settings' && tab === 'Panes' ? 'cur' : ''),
+    settings: () => ib('gear', 'Settings', () => { if (tab === 'Panes' && ui.panel === 'settings') { tab = 'General'; render(); } else { if (!ui.panel && tab === 'Panes') tab = 'General'; openPanel('settings'); } }, ui.panel === 'settings' && tab !== 'Panes' ? 'cur' : ''),
+    power: () => ib('power', 'Power', () => { pwAsk = null; openPanel('power'); loadPower(); }, ui.panel === 'power' ? 'cur' : '')
+  }, list = barList(), bar = $('#bar'); bar.classList.toggle('noday', !list.includes('day') && !list.includes('news')); bar.replaceChildren(...list.map(k => make[k]())); pollBar();
+  const full = bar.scrollWidth > bar.clientWidth + 1 || bar.scrollHeight > bar.clientHeight + 1; if (full !== BARFULL) { BARFULL = full; if (ui.panel === 'settings' && tab === 'Bar') render(); }
+  if (focusId) { const b = [...document.querySelectorAll('#bar [aria-label]')].find(x => x.getAttribute('aria-label') === focusId); if (b) b.focus(); }
+}
+const SCROLL = ['.list', '.right-col', '.set', '.scroll'];
+function render() {
+  renderBar(); const p = $('#panel'), k = ISBAR ? ui.panel : KIND || ROLE; if (!k) return p.replaceChildren();
+  const at = SCROLL.map(q => (p.querySelector(q) || {}).scrollTop || 0);
+  ({ tasks: tasksPanel, calendar: calPanel, settings: setPanel, files: filesPanel, launch: launchPanel, keys: keysPanel, power: powerPanel, quick: quickPanel, notices: noticesPanel, weather: weatherPanel, econ: econPanel, apps: appsPanel, links: linksPanel, system: systemPanel, spotify: spotifyPanel, news: newsPanel })[k](p);
+  SCROLL.forEach((q, i) => { const e = p.querySelector(q); if (e && at[i] && p.dataset.k === k + tab) e.scrollTop = at[i]; }); p.dataset.k = k + tab;
+}
+
+/* ---- tasks and focus ---- */
+function tasksPanel(p) {
+  const all = D.tasks, tags = [...new Set(all.filter(t => !t.done).flatMap(t => t.tags))].sort(); if (ui.tag && !tags.includes(ui.tag)) ui.tag = null;
+  const act = all.filter(t => !t.done && (!ui.tag || t.tags.includes(ui.tag))), done = all.filter(t => t.done).sort((a, b) => b.doneAt - a.doneAt).slice(0, 50);
+  const inp = h('input', { class: 'grow', placeholder: 'Add a task', 'aria-label': 'Add a task', onkeydown: e => { if (e.key === 'Enter' && addTask(inp.value)) { render(); $('#panel input').focus(); } } });
+  const item = t => {
+    const f = focusFor(t.id), cur = D.timer && D.timer.taskId === t.id;
+    const name = h('span', { class: 'name grow cut', title: t.title, ondblclick: () => edit() }, t.title);
+    const edit = () => { const i = h('input', { class: 'edit', value: t.title + t.tags.map(x => ' #' + x).join(''), 'aria-label': 'Edit task' }); let ok = true; const fin = () => { if (!ok) return; ok = false; const x = addTask(i.value); if (x) { D.tasks.pop(); t.title = x.title; t.tags = x.tags; } save(); render(); }; i.addEventListener('blur', fin); i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') fin(); if (e.key === 'Escape') { ok = false; render(); } }); row.draggable = false; name.replaceWith(i); i.focus(); };
+    const row = h('div', { class: `task${t.done ? ' done' : ''}${cur ? ' active' : ''}`, draggable: !t.done, ondragstart: e => { dragTask = t; e.dataTransfer.setData('text/plain', t.title); e.dataTransfer.setData('application/x-daybar-task', t.id); e.dataTransfer.effectAllowed = 'copy'; }, ondragend: () => { dragTask = null; renderBar(); },
+      ondragover: e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); row.classList.add('over'); } }, ondragleave: () => row.classList.remove('over'), ondrop: e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); t.files.push(...[...e.dataTransfer.files].map(api.pathOf).filter(x => x && !t.files.includes(x))); save(); render(); } },
+      h('input', { type: 'checkbox', checked: t.done, 'aria-label': `Mark ${t.title} as ${t.done ? 'not done' : 'done'}`, onchange: () => { t.done = !t.done; t.doneAt = Date.now(); save(); render(); if (t.done) toast('Task done', () => { t.done = false; save(); render(); }); } }), name,
+      t.files.map(x => h('button', { class: 'file cut', title: `Open ${x}`, onclick: async () => { const e = await api.open(x); if (e) toast(e); } }, x.split(/[\\/]/).pop())), t.tags.map(x => h('span', { class: 'tag' }, '#' + x)), f ? h('span', { class: 'tag' }, mins(f)) : '',
+      h('div', { class: 'acts' }, t.done ? '' : [ib('play', 'Focus on this task', () => startTimer('focus', t.id)), ib('pen', 'Edit task', edit)], ib('x', 'Delete task', () => removeFrom('tasks', t, 'Task deleted'))));
+    return row;
+  };
+  const wk = C.weekStart(new Date()), days = [0, 1, 2, 3, 4, 5, 6].map(i => C.addDays(wk, i)), v = days.map(focusOn), max = Math.max(...v, 3600000), tm = D.timer, k = taskOf(tm), by = {};
+  D.sessions.filter(s => s.start >= wk).forEach(s => { const n = s.title || 'No task'; by[n] = (by[n] || 0) + s.end - s.start; });
+  p.replaceChildren(h('div', { class: 'two' },
+    h('div', { class: 'left-col' }, h('div', { class: 'pad row' }, inp, ISBAR ? ib('pop', 'Show the Tasks pane', () => api.widget('tasks', true)) : ''), tags.length ? h('div', { class: 'pad row tags' }, h('button', { class: ui.tag ? '' : 'cur', onclick: () => { ui.tag = null; render(); } }, 'All'), tags.map(x => h('button', { class: ui.tag === x ? 'cur' : '', onclick: () => { ui.tag = x; render(); } }, '#' + x))) : '',
+      h('div', { class: 'list' }, act.length ? act.map(item) : h('div', { class: 'hint' }, 'No open tasks. Add one above, then drag it onto the day strip to block time for it.'), done.length ? h('button', { class: 'dim', 'aria-expanded': String(ui.showDone), onclick: () => { ui.showDone = !ui.showDone; render(); } }, `${ui.showDone ? 'Hide' : 'Show'} ${done.length} done`) : '', ui.showDone ? done.map(item) : '')),
+    h('div', { class: 'right-col' }, h('div', { class: 'dim cut' }, tm ? tm.mode === 'break' ? 'Break' : k ? k.title : 'Focus session' : 'Ready to focus'), h('div', { class: 'big', id: 'big' }, clockText(left())),
+      h('div', { class: 'row', style: { marginTop: '10px' } }, h('button', { class: 'main', onclick: toggleTimer }, tm ? tm.pausedLeft != null ? 'Resume' : 'Pause' : 'Start focus'), tm ? h('button', { onclick: stopTimer }, tm.mode === 'break' ? 'Skip break' : 'Stop') : h('button', { onclick: () => startTimer('break') }, 'Take a break')),
+      h('div', { class: 'sec' }, h('h2', {}, `${mins(v.reduce((a, b) => a + b, 0))} focused this week`), h('div', { class: 'chart' }, days.map((d, i) => h('div', { title: `${dateName(d)}: ${mins(v[i])}` }, h('b', { style: { height: v[i] ? Math.max(3, v[i] / max * 80) + 'px' : '0' } }), 'MTWTFSS'[i])))),
+      h('div', { class: 'sec' }, Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n, x]) => h('div', { class: 'row' }, h('span', { class: 'grow cut' }, n), h('span', { class: 'dim' }, mins(x))))))));
+}
+
+/* ---- calendar ---- */
+let calScroll = null;
+function calPanel(p) {
+  if (ui.edit) return editor(p);
+  const pv = h('div', { class: 'preview cut' }), inp = h('input', { placeholder: 'Add an event, like physio shift Thu 2-6pm', 'aria-label': 'Add an event', oninput: show, onkeydown: e => { if (e.key !== 'Enter') return; const q = C.parseQuick(inp.value, new Date()); if (!q.title || !q.found) return show(); addEvent(q); ui.date = C.parse(q.start); render(); toast(`Added ${q.title}, ${when(q)}`); } });
+  function show() { if (!inp.value.trim()) return pv.textContent = ''; const q = C.parseQuick(inp.value, new Date()); pv.textContent = !q.found ? 'Add a day or time, like tomorrow or 3pm.' : !q.title ? 'Add a name for the event.' : `Press Enter to add ${q.title}, ${when(q)}${q.repeat ? ', ' + repName(q.repeat) : ''}`; }
+  const go = n => { ui.date = ui.view === 'month' ? new Date(ui.date.getFullYear(), ui.date.getMonth() + n, 1) : C.addDays(ui.date, n * (ui.view === 'week' ? 7 : 1)); render(); }, today = C.ymd(new Date());
+  const first = ui.view === 'day' ? C.midnight(ui.date) : ui.view === 'week' ? C.weekStart(ui.date) : C.weekStart(new Date(ui.date.getFullYear(), ui.date.getMonth(), 1)), title = ui.view === 'day' ? dateName(ui.date, true) : ui.date.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
+  p.replaceChildren(h('div', { class: 'cal-top row' }, inp, h('b', { style: { fontWeight: 600 } }, title), ib('left', 'Previous', () => go(-1)), h('button', { onclick: () => { ui.date = new Date(); render(); } }, 'Today'), ib('right', 'Next', () => go(1)), ['day', 'week', 'month'].map(v => h('button', { class: ui.view === v ? 'cur' : '', 'aria-pressed': String(ui.view === v), onclick: () => { ui.view = v; render(); } }, v[0].toUpperCase() + v.slice(1))), ISBAR ? ib('pop', 'Show the Calendar pane', () => api.widget('calendar', true)) : ''), pv);
+  const pill = o => h('button', { class: 'pill cut ' + o.ev.cat, title: o.ev.title, onclick: e => { e.stopPropagation(); ui.edit = { ev: o.ev, day: o.day }; render(); } }, (o.allDay ? '' : C.fmtTime(o.start) + ' ') + o.ev.title);
+  if (ui.view === 'month') {
+    const weeks = Math.ceil((C.dayDiff(first, new Date(ui.date.getFullYear(), ui.date.getMonth() + 1, 1))) / 7);
+    p.append(h('div', { class: 'heads', style: { paddingLeft: '10px', paddingRight: '10px' } }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => h('div', { class: 'dim' }, x))), h('div', { class: 'month' }, Array.from({ length: weeks * 7 }, (_, i) => { const d = C.addDays(first, i), ev = dayEvents(d), cap = weeks > 5 ? 1 : 2; return h('div', { class: `cell${d.getMonth() !== ui.date.getMonth() ? ' out' : ''}${C.ymd(d) === today ? ' today' : ''}`, onclick: () => { ui.date = d; ui.view = 'day'; render(); } }, h('span', {}, d.getDate(), ev.length > cap ? h('span', { class: 'dim' }, `  ${ev.length - cap} more`) : ''), ev.slice(0, cap).map(pill)); }))); return;
+  }
+  const days = Array.from({ length: ui.view === 'day' ? 1 : 7 }, (_, i) => C.addDays(first, i)), H = 44;
+  p.append(h('div', { class: 'heads' }, days.map(d => h('div', { class: C.ymd(d) === today ? 'today' : '' }, ui.view === 'day' ? '' : `${d.toLocaleDateString('en-CA', { weekday: 'short' })} ${d.getDate()}`, dayEvents(d).filter(o => o.allDay).slice(0, 2).map(pill)))));
+  const grid = h('div', { class: 'grid', onscroll: () => { calScroll = grid.scrollTop; } }, h('div', { class: 'hours' }, Array.from({ length: 24 }, (_, i) => h('div', {}, C.hourLabel(i)))), days.map(d => {
+    const d0 = C.midnight(d), d1 = C.addDays(d0, 1), mm = x => x <= d0 ? 0 : x >= d1 ? 1440 : x.getHours() * 60 + x.getMinutes(), col = h('div', { class: 'col' });
+    for (const o of C.layout(dayEvents(d).filter(x => !x.allDay))) { const a = mm(o.start), b = Math.max(mm(o.end), a + 25); col.append(h('button', { class: 'ev ' + o.ev.cat, title: `${o.ev.title}, ${C.fmtTime(o.start)} to ${C.fmtTime(o.end)}`, style: { top: a / 60 * H + 'px', height: (b - a) / 60 * H - 1 + 'px', left: `calc(${o.col / o.cols * 100}% + 1px)`, width: `calc(${100 / o.cols}% - 3px)` }, onclick: () => { ui.edit = { ev: o.ev, day: o.day }; render(); } }, o.ev.title, b - a >= 50 ? h('div', {}, C.fmtTime(o.start)) : '')); }
+    if (C.ymd(d) === today) col.append(h('div', { class: 'nowline', style: { top: mm(new Date()) / 60 * H + 'px' } }));
+    col.addEventListener('pointerdown', e => {
+      if (e.target !== col || e.button) return; const r = col.getBoundingClientRect(), at = y => Math.min(1440, Math.max(0, Math.round((y - r.top) / H * 4) * 15)), a = Math.min(1410, Math.floor((e.clientY - r.top) / H * 2) * 30), sel = h('div', { class: 'sel' }); let b = a + 60; const paint = () => { sel.style.top = Math.min(a, b) / 60 * H + 'px'; sel.style.height = Math.abs(b - a) / 60 * H + 'px'; }; paint(); col.append(sel);
+      const mv = x => { const n = at(x.clientY); if (Math.abs(x.clientY - e.clientY) > 6 && n !== a) { b = n; paint(); } }, upf = () => { removeEventListener('pointermove', mv); const t = m => C.iso(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, Math.min(m, 1439))); ui.edit = { ev: null, draft: { title: '', start: t(Math.min(a, b)), end: t(Math.max(a, b)), allDay: false, cat: 'blue', remind: 10, repeat: null } }; render(); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', upf, { once: true });
+    });
+    return col;
+  }));
+  p.append(grid); grid.scrollTop = calScroll != null ? calScroll : 7.75 * H;
+}
+function editor(p) {
+  const { ev, day, draft } = ui.edit, x = { ...(ev || draft) }, back = () => { ui.edit = null; render(); };
+  // A repeating event is edited as a series, from its first date.
+  const f = { title: h('input', { value: x.title, placeholder: 'Event name' }), d1: h('input', { type: 'date', value: x.start.slice(0, 10) }), t1: h('input', { type: 'time', value: x.allDay ? '09:00' : x.start.slice(11) }), d2: h('input', { type: 'date', value: x.end.slice(0, 10) }), t2: h('input', { type: 'time', value: x.allDay ? '10:00' : x.end.slice(11) }), all: h('input', { type: 'checkbox', checked: x.allDay, onchange: () => sync() }) };
+  const opt = (list, v, label) => h('select', { 'aria-label': label }, list.map(([a, b]) => { const o = h('option', { value: a }, b); o.selected = String(a) === String(v); return o; }));
+  const rv = !x.repeat ? '' : x.repeat.byday && x.repeat.byday.join() === '1,2,3,4,5' && !(x.repeat.interval > 1) && !x.repeat.count && !x.repeat.until ? 'weekdays' : x.repeat.byday || x.repeat.interval > 1 || x.repeat.count || x.repeat.until ? 'keep' : x.repeat.freq;
+  f.rep = opt([['', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Every weekday'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year'], ...(rv === 'keep' ? [['keep', `Custom, ${repName(x.repeat)}`]] : [])], rv, 'Repeat');
+  f.rem = opt([['', 'No reminder'], [0, 'When it starts'], [5, '5 minutes before'], [10, '10 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [1440, '1 day before']], x.remind == null ? '' : x.remind, 'Reminder');
+  const sync = () => { f.t1.hidden = f.t2.hidden = f.all.checked; }; sync();
+  const sw = h('div', { class: 'row' }, CATS.map(c => h('button', { class: 'sw ' + c, 'aria-label': `Colour: ${c}`, 'aria-pressed': String(x.cat === c), onclick: e => { x.cat = c; [...sw.children].forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } })));
+  const saveEv = () => {
+    const all = f.all.checked, s = f.d1.value + (all ? '' : 'T' + f.t1.value), e = f.d2.value + (all ? '' : 'T' + f.t2.value);
+    if (!f.title.value.trim()) { toast('Give the event a name.'); return f.title.focus(); }
+    if (!f.d1.value || !f.d2.value || (!all && (!f.t1.value || !f.t2.value))) return toast('Fill in the start and end.');
+    if (all ? e < s : e <= s) return toast('The end needs to be after the start.');
+    const r = f.rep.value, o = { title: f.title.value.trim(), start: s, end: e, allDay: all, cat: x.cat, remind: f.rem.value === '' ? null : +f.rem.value, repeat: r === 'keep' ? x.repeat : r === '' ? null : r === 'weekdays' ? { freq: 'weekly', interval: 1, byday: [1, 2, 3, 4, 5] } : { freq: r, interval: 1 } };
+    if (ev) { Object.assign(ev, o); for (const k of notified) if (k.startsWith(ev.id)) notified.delete(k); } else addEvent(o); save(); if (!ev || !ev.repeat) ui.date = C.parse(s); back();
+  };
+  const form = h('div', { class: 'form', onkeydown: e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') saveEv(); } }, h('span', {}, 'Name'), f.title, h('span', {}, 'Starts'), h('div', { class: 'row' }, f.d1, f.t1), h('span', {}, 'Ends'), h('div', { class: 'row' }, f.d2, f.t2), h('span', {}, 'All day'), f.all, h('span', {}, 'Repeat'), f.rep, h('span', {}, 'Reminder'), f.rem, h('span', {}, 'Colour'), sw,
+    ev && ev.repeat ? h('div', { class: 'wide dim' }, 'Changes apply to every event in this series.') : '',
+    h('div', { class: 'wide row', style: { marginTop: '8px' } }, h('button', { class: 'main', onclick: saveEv }, ev ? 'Save changes' : 'Add event'), h('button', { onclick: back }, 'Cancel'), h('span', { class: 'grow' }),
+      ev && ev.repeat ? h('button', { onclick: () => { (ev.exdates ||= []).push(day); save(); back(); toast('Event deleted', () => { ev.exdates = ev.exdates.filter(q => q !== day); save(); render(); }); } }, `Delete ${dateName(C.parse(day))} only`) : '', ev ? h('button', { onclick: () => { ui.edit = null; removeFrom('events', ev, ev.repeat ? 'Series deleted' : 'Event deleted'); } }, ev.repeat ? 'Delete series' : 'Delete event') : ''));
+  p.replaceChildren(form); f.title.focus();
+}
+
+/* ---- settings ---- */
+// A button that shows a shortcut and records a new one when clicked.
+function keyButton(label, value, set, clear) {
+  const b = h('button', { class: 'keycap', 'aria-label': `${label}: ${value ? keyName(value) : 'none'}`, onclick: () => { b.textContent = 'Press the new keys'; b.classList.add('rec'); }, onblur: () => { if (b.classList.contains('rec')) render(); }, onkeydown: async e => {
+    if (!b.classList.contains('rec') || e.key === 'Tab') return; e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') { b.classList.remove('rec'); return render(); } if (clear && ['Backspace', 'Delete'].includes(e.key)) { b.classList.remove('rec'); await set(''); return render(); }
+    if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return; const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean), k = e.code === 'Space' ? 'Space' : /^Key|^Digit/.test(e.code) ? e.code.replace(/Key|Digit/, '') : /^F([1-9]|1\d|2[0-3])$/.test(e.key) ? e.key : null; if (!k || !mods.length || mods.join() === 'Shift') return toast('Use Ctrl or Alt with a letter, number, Space or F key.');
+    const v = [...mods, k].join('+'); b.classList.remove('rec'); if (!await set(v)) toast(`${keyName(v)} is already taken. Try a different one.`); render(); } }, value ? keyName(value) : 'None'); return b;
+}
+const keyName = s => s.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
+async function applySettings() { const r = await api.apply(D.settings); shortcutOk = r.shortcutOk; canStartup = r.canStartup; keyOk = r.keyOk; BAD = r.badKeys || []; save(); }
+function colours() { const s = D.settings, x = s.colors === 'system' ? LOOK.system : s.colors === 'desktop' ? LOOK.palette : null; return x || { base: s.base, accent: s.accent }; }
+const fade = (c, a) => c + Math.round(Math.min(100, a) * 2.55).toString(16).padStart(2, '0');
+function applyLook() {
+  const s = D.settings, c = colours(), t = C.theme(c.base, c.accent), r = document.documentElement.style, d = design(ISBAR ? 'bar' : 'pane'), menu = ISBAR || ROLE !== 'widget'; if (d.finish === 'mica') d.opacity = Math.max(70, d.opacity);
+  for (const k of ['pine', 'moss', 'lichen', 'mist', 'fog', 'lamp', 'lamptext', 'onlamp']) r.setProperty('--' + k, t[k]);
+  r.setProperty('color-scheme', t.dark ? 'dark' : 'light'); r.setProperty('--barbg', fade(t.pine, d.opacity)); r.setProperty('--headbg', fade(t.pine, d.opacity)); r.setProperty('--panelbg', fade(t.moss, menu ? Math.max(90, d.opacity) : d.opacity)); r.setProperty('--inset', fade(t.pine, menu ? 100 : d.opacity >= 100 ? 100 : Math.min(100, d.opacity * .6 + 25)));
+  r.setProperty('--tex', texture(d.finish, t)); r.setProperty('--rad', d.radius + 'px'); r.setProperty('--soft', Math.min(8, d.radius) + 'px'); r.setProperty('--edge', d.edge === 'none' ? 'transparent' : d.edge === 'accent' ? t.lamp : t.fog); r.setProperty('--font', s.font ? `"${s.font.replace(/["\\;{}<>]/g, '')}"` : 'Bahnschrift');
+  if (!menu || ISBAR) r.setProperty('--fog', C.mix(t.fog, t.mist, Math.min(.8, (100 - d.opacity) / 70))); // dim text gets stronger as the background fades
+  document.body.classList.toggle('notitle', !s.titles); document.body.classList.toggle('fixededges', s.edgeDrag === false); C.opts.h24 = s.h24; applyFrost();
+}
+// Frosted glass: a blurred copy of the wallpaper, lined up with the real one behind the window.
+let frostSrc = '', frostImg = '';
+function applyFrost() {
+  const r = document.documentElement.style, fin = design(ISBAR ? 'bar' : 'pane').finish, soft = fin === 'mica' ? 38 : 9, on = (fin === 'frost' || fin === 'mica') && GEO, key = soft + (on && ((LOOK.wall || []).find(x => x.id === GEO.id) || {}).src || ''), w = on && (LOOK.wall || []).find(x => x.id === GEO.id); if (!w) { r.setProperty('--frost', 'none'); return; }
+  if (!w.src) { r.setProperty('--frost', `linear-gradient(${w.color},${w.color})`); r.setProperty('--fpos', '0 0'); r.setProperty('--fsize', 'auto'); return; }
+  const z = GEO.zoom || 1, W = GEO.w, H = GEO.h, k = w.pos === 3 ? Math.min(W / w.w, H / w.h) : w.pos === 0 || w.pos === 1 ? 1 / w.scale : Math.max(W / w.w, H / w.h), iw = w.pos === 2 ? W : w.w * k, ih = w.pos === 2 ? H : w.h * k; // 0 centre, 1 tile, 2 stretch, 3 fit, 4 fill, 5 span
+  const set = () => { r.setProperty('--frost', `url("${frostImg}")`); r.setProperty('--fsize', `${iw / z}px ${ih / z}px`); r.setProperty('--fpos', `${((W - iw) / 2 - GEO.x) / z}px ${((H - ih) / 2 - GEO.y) / z}px`); };
+  if (frostSrc === key && frostImg) return set(); frostSrc = key;
+  const i = new Image(); i.onload = () => { if (frostSrc !== key) return; const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 480; c.height = Math.round(480 * i.height / i.width); x.filter = `blur(${soft}px)`; x.drawImage(i, -2 * soft - 2, -2 * soft - 2, c.width + 4 * soft + 4, c.height + 4 * soft + 4); frostImg = c.toDataURL('image/jpeg', .85); applyFrost(); }; i.src = w.src;
+}
+function gotPlace(p) { if (!p) return; PL = p; if (!ISBAR) return; const was = VERT(); document.body.classList.toggle('vert', !!p.rail); document.body.classList.toggle('railright', p.rail === 'right'); if (was !== !!p.rail) renderBar(); document.body.classList.toggle('up', p.up && !!ui.panel); document.body.classList.toggle('locked', p.spot.lock || p.spot.mode === 'seam'); if (ui.panel === 'settings' && tab === 'Position') { const all = () => [...$('#panel').querySelectorAll('button,input')], i = all().indexOf(document.activeElement); setPanel($('#panel')); if (i >= 0 && all()[i]) all()[i].focus(); } }
+const move = async o => gotPlace(await api.place(o));
+const slider = (label, min, max, step, v, unit, live, commit) => { const o = h('span', { class: 'dim' }, v + unit); return h('label', { class: 'slide' }, h('span', {}, label), h('input', { type: 'range', min, max, step, value: v, oninput: e => { o.textContent = e.target.value + unit; if (live) live(+e.target.value); }, onchange: e => { if (commit) commit(+e.target.value); } }), o); };
+let editing = 'bar';
+function lookTab() {
+  const s = D.settings, set = o => { Object.assign(s, o); applyLook(); save(); }, tick = (k, l) => h('label', {}, h('input', { type: 'checkbox', checked: s[k], onchange: e => { set({ [k]: e.target.checked }); renderBar(); } }), l), color = (k, l) => h('label', {}, h('input', { type: 'color', value: s[k], oninput: e => set({ [k]: e.target.value }), onchange: () => render() }), l);
+  const choice = (label, list, cur, on) => h('div', { class: 'row' }, label ? h('span', { class: 'lbl' }, label) : '', list.map(([v, n]) => h('button', { class: v === cur ? 'cur' : '', 'aria-pressed': String(v === cur), 'aria-label': label ? `${label}: ${n}` : n, onclick: () => { on(v); render(); } }, n)));
+  const split = !!(s.design && s.design.split), k = split ? editing : 'bar', d = design(k), put = o => { const bar = design('bar'), pane = design('pane'), n = { split, bar, pane }; n[k] = { ...n[k], ...o }; set({ design: n }); }, c = colours();
+  if (!FONTS) { FONTS = []; api.fonts().then(f => { FONTS = f || []; if (ui.panel === 'settings' && tab === 'Appearance') render(); }); }
+  const fonts = [...new Set(['', 'Segoe UI Variable Text', 'Segoe UI', 'Aptos', 'Calibri', 'Georgia', 'Cascadia Code', s.font, ...FONTS])];
+  return [h('h2', {}, 'Colours'), choice('', [['mine', 'My colours'], ['system', 'Match Windows'], ['desktop', 'Match wallpaper']], s.colors, v => set({ colors: v })),
+    s.colors === 'mine' ? [h('div', { class: 'themes' }, THEMES.map(([n, b, a]) => h('button', { 'aria-pressed': String(s.base === b && s.accent === a), onclick: () => { set({ base: b, accent: a }); render(); } }, h('i', { style: { background: a } }), n))), h('div', { class: 'row', style: { gap: '24px' } }, color('base', 'Background colour'), color('accent', 'Accent colour'))]
+      : h('div', { class: 'row dim' }, h('span', { class: 'dot', style: { background: c.base } }), h('span', { class: 'dot', style: { background: c.accent } }), s.colors === 'system' ? (LOOK.system ? 'Follows your Windows accent colour and light or dark mode.' : "Windows didn't report an accent colour, so your own colours are showing.") : LOOK.palette ? 'Taken from your wallpaper. Updates within a minute when it changes.' : "Daybar couldn't read your wallpaper yet, so your own colours are showing."),
+    h('h2', {}, 'Style'), h('label', {}, h('input', { type: 'checkbox', checked: !split, onchange: e => { const bar = design('bar'), pane = design('pane'); set({ design: { split: !e.target.checked, bar, pane } }); render(); } }), 'Use the same style for the bar and the panes'), split ? choice('Editing', [['bar', 'Bar'], ['pane', 'Panes']], k, v => { editing = v; }) : '',
+    h('div', { class: 'lbl' }, 'Finish'), h('div', { class: 'fins' }, Object.entries(FINISH).map(([id, [n]]) => h('button', { class: d.finish === id ? 'cur' : '', 'aria-pressed': String(d.finish === id), 'aria-label': `Finish: ${n}`, onclick: () => { put({ finish: id }); render(); } }, h('i', { style: sample(id, C.theme(c.base, c.accent)) }), n))), h('div', { class: 'dim' }, FINISH[d.finish][1]), slider(split ? (k === 'bar' ? 'Bar opacity' : 'Pane opacity') : 'Opacity', 20, 100, 5, d.opacity, '%', v => put({ opacity: v })),
+    slider('Corners', 0, 32, 2, d.radius, ' px', v => put({ radius: v })), choice('Outline', [['none', 'None'], ['thin', 'Thin'], ['accent', 'Accent']], d.edge, v => put({ edge: v })),
+    h('h2', {}, 'Finish and opacity of each pane'), h('div', { class: 'dim' }, 'Panes follow the settings above until you give them their own. You can also hold Ctrl and scroll over a pane\u2019s title to change its opacity.'),
+    h('div', { class: 'owns' }, Object.keys(NAMES).filter(k => PANES && PANES.list.some(x => x.kind === k)).map(k => { const own = (s.paneOpacity || {})[k], all = design('pane').opacity, l = slider(NAMES[k], 20, 100, 5, own || all, '%', v => ownOpacity(k, v), () => render()); l.querySelector('input').setAttribute('aria-label', `${NAMES[k]} opacity`); const fin = (s.paneFinish || {})[k], pf = v => { const o = { ...s.paneFinish }; if (v) o[k] = v; else delete o[k]; set({ paneFinish: o }); }; return h('div', { class: 'row own' }, l, h('select', { 'aria-label': `${NAMES[k]} finish`, onchange: e => { pf(e.target.value); render(); } }, [['', 'Same finish'], ...Object.entries(FINISH).map(([v, x]) => [v, x[0]])].map(([v, n]) => { const o = h('option', { value: v }, n); o.selected = v === (fin || ''); return o; })), own || fin ? ib('refresh', `${NAMES[k]}: follow the main setting`, () => { ownOpacity(k, null); pf(''); render(); }) : h('i', { class: 'gap' })); })),
+    h('h2', {}, 'Text'), h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Font'), h('select', { 'aria-label': 'Font', onchange: e => set({ font: e.target.value }) }, fonts.map(f => { const o = h('option', { value: f, style: { fontFamily: f || 'Bahnschrift' } }, f || 'Bahnschrift (default)'); o.selected = f === s.font; return o; }))), slider('Pane text size', 80, 140, 5, s.textSize, '%', null, v => set({ textSize: v })),
+    tick('titles', 'Show pane titles'), tick('h24', 'Use a 24-hour clock'),
+    h('div', { class: 'row' }, h('button', { style: { background: 'var(--lichen)' }, onclick: () => { const old = { ...s }; for (const q of ['base', 'accent', 'opacity', 'h24', 'colors', 'design', 'font', 'textSize', 'titles', 'paneOpacity', 'paneFinish']) s[q] = DEF[q]; set({}); render(); toast('Appearance reset', () => { Object.assign(s, old); set({}); render(); }); } }, 'Reset appearance'))];
+}
+function monitorMap() {
+  const p = PL.spot, ds = PL.displays, x0 = Math.min(...ds.map(d => d.bounds.x)), y0 = Math.min(...ds.map(d => d.bounds.y)), w = Math.max(...ds.map(d => d.bounds.x + d.bounds.width)) - x0, ht = Math.max(...ds.map(d => d.bounds.y + d.bounds.height)) - y0, k = Math.min(640 / w, 190 / ht);
+  return h('div', { class: 'map' }, ds.map((d, i) => { const cur = PL.current.includes(d.id), name = `Monitor ${i + 1}`, row = v => h('div', { class: 'spots' }, ['left', 'center', 'right'].map(x => h('button', { 'aria-label': `${name}, ${v} ${x}`, title: `${v[0].toUpperCase() + v.slice(1)} ${x}`, 'aria-pressed': String(cur && p.mode === 'anchor' && p.v === v && p.h === x), onclick: () => move({ mode: 'anchor', v, h: x, displayId: d.id }) })));
+    return h('div', { class: 'mon' + (cur ? ' cur' : ''), style: { left: (d.bounds.x - x0) * k + 'px', top: (d.bounds.y - y0) * k + 'px', width: d.bounds.width * k - 4 + 'px', height: d.bounds.height * k - 4 + 'px' } }, row('top'), h('p', {}, name + (d.main ? ' (main)' : ''), h('br'), d.label ? h('span', { class: 'cut', style: { display: 'block' } }, d.label) : ''), row('bottom')); }), PL.seams.map(m => { const A = ds.find(d => d.id === m.a).bounds, B = ds.find(d => d.id === m.b).bounds, side = m.axis === 'side', lo = side ? Math.max(A.y, B.y) : Math.max(A.x, B.x), hi = side ? Math.min(A.y + A.height, B.y + B.height) : Math.min(A.x + A.width, B.x + B.width), on = p.mode === 'seam' && PL.current[0] === m.a && PL.current[1] === m.b;
+    return h('div', { class: 'seam ' + m.axis, style: side ? { left: (B.x - x0) * k - 2 + 'px', top: (lo - y0) * k + 'px', height: (hi - lo) * k - 4 + 'px' } : { top: (B.y - y0) * k - 2 + 'px', left: (lo - x0) * k + 'px', width: (hi - lo) * k - 4 + 'px' } }, (side ? ['top', 'middle', 'bottom'] : ['left', 'center', 'right']).map(v => h('button', { 'aria-label': `Both monitors, inner edge, ${v}`, title: `Both monitors, ${v}`, 'aria-pressed': String(on && (side ? p.v : p.h) === v), onclick: () => move({ mode: 'seam', ...(side ? { v } : { h: v }), displayId: m.a, displayId2: m.b }) }))); }));
+}
+function placeTab() {
+  if (!PL) return []; const p = PL.spot, tick = (k, l) => h('label', {}, h('input', { type: 'checkbox', checked: p[k], onchange: e => move({ [k]: e.target.checked }) }), l);
+  return [h('div', {}, p.mode === 'free' ? 'Daybar is where you dragged it. Pick a spot to snap it to an edge.' : p.mode === 'seam' ? (PL.rail ? 'Daybar stands upright on both inner edges, one on each monitor.' : 'Daybar is on both monitors, where they meet.') : 'Pick a spot, or drag the bar anywhere.' + (PL.seams.length ? ' The round buttons between monitors show it on both.' : '')), monitorMap(),
+    PL.missing ? h('div', {}, "Your chosen monitor isn't connected. Daybar moves back when it is.") : '',
+    h('h2', {}, 'When the bar isn\u2019t in use'), h('div', { class: 'row wrap' }, [['full', 'Stay full size'], ['slim', 'Slim down'], ['hide', 'Hide']].map(([v, n]) => h('button', { class: D.settings.idle.mode === v ? 'cur' : '', 'aria-pressed': String(D.settings.idle.mode === v), onclick: () => { D.settings.idle = { ...D.settings.idle, mode: v }; save(); render(); } }, n))),
+    D.settings.idle.mode === 'full' ? '
