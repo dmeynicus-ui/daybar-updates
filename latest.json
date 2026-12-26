@@ -1,10 +1,10 @@
 {
- "version": "1.18.0",
+ "version": "1.18.1",
  "shell": 1,
  "notes": [
-  "Daybar now checks your GitHub repository for new versions about once a day and tells you when there is one.",
-  "Updates from GitHub are signed, and anything not made with the signing key is ignored.",
-  "Check now, and an on/off switch, are in Settings, General, Updates."
+  "Fixes monitor warm-up: a monitor could stay stuck at the warm-up rate if Windows refused the change back. Daybar now keeps trying until it works.",
+  "Automatic warm-up no longer gives up when Windows is slow to answer after starting or waking.",
+  "A warm-up carries on after sleep, and is undone properly if Daybar was cut off in the middle of one."
  ],
  "files": [
   {
@@ -102,9 +102,9 @@
   },
   {
    "name": "main.js",
-   "sha": "62b02b330f5d2fbbad3cfc3e9c60b0313b54835bffaf412014a462fe458e20f2",
+   "sha": "0671cf00b9980d525911d5980813014c87a46df6ba9d2996a6763fef47365dac",
    "parts": [
-    "updates/1.18.0/main.js"
+    "updates/1.18.1/main.js"
    ]
   },
   {
@@ -151,9 +151,9 @@
   },
   {
    "name": "rates.js",
-   "sha": "33d581ab940848d7e849f6f30fc3a305ad40b764294560a7022dbf0c2629e474",
+   "sha": "a8b2bc7f069cf3b4eb00472ae54feb00746b07b878d4fc6da2a4087c20c41fd7",
    "parts": [
-    "updates/1.18.0/rates.js"
+    "updates/1.18.1/rates.js"
    ]
   },
   {
@@ -214,11 +214,11 @@
   },
   {
    "name": "widgets.js",
-   "sha": "c0d077515935c4b362e2b6da1af747d839de1edcfbff2dab7053db7c798ed7cf",
+   "sha": "599abe8fcb84cde123e29f7ec86a55e95a45b78edadc3538a06a2f7dc49cfc91",
    "parts": [
-    "updates/1.18.0/widgets.js"
+    "updates/1.18.1/widgets.js"
    ]
   }
  ],
- "sig": "VPKOq6e79Zi0i8WZ+Svl+tfZeITVGGU2W2fup6RGkYr9VKvy/jRLDYiCmEkV8tGUYMyvZ4X/OQYLAchkqsCHAg=="
+ "sig": "iZyPgGBBDXiqYF8HdEdaAgHiJi6yCrQwfi3hOkzNlHn3CtBgn6Rf1C5UAoIDzXo86Y7SgWhMXrVpms+g75ahBQ=="
 }
