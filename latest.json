@@ -1,7 +1,8 @@
 {
- "version": "1.18.4",
+ "version": "1.18.5",
  "shell": 1,
  "notes": [
+  "Warm-up: monitors set to warm up automatically now also do so when the screen comes back on after turning off.",
   "Panes stay behind your open windows. Turn on \"Keep panes above other windows\" in Settings, Panes, to have them on top again.",
   "Weather: save up to 10 places and switch between them. The first one is shown in the bar.",
   "Weather: warnings, watches and statements appear at the top of the pane, from Environment Canada or the US National Weather Service.",
@@ -27,10 +28,10 @@
   },
   {
    "name": "bridge.ps1",
-   "sha": "cca0d052515fe97502a995baddd9285e3f932090117ef7b4c10e5ec4fd296d5b",
+   "sha": "7bd94cd6bf12cc8f1b04cbe8ea9aefb8ddb76e751f49eb4895ee114d8be603de",
    "parts": [
-    "updates/1.18.4/bridge.ps1.1",
-    "updates/1.18.4/bridge.ps1.2"
+    "updates/1.18.5/bridge.ps1.1",
+    "updates/1.18.5/bridge.ps1.2"
    ]
   },
   {
@@ -105,9 +106,9 @@
   },
   {
    "name": "main.js",
-   "sha": "4287dfa2a58f30665c8c3c54e3ba246a4e3ca9f226af51302721bf1f0f572d70",
+   "sha": "c9a84c94912ded5bc1ce18cc43d9b7bc45ff7e5dde96b874f83e9e0cec8ca93d",
    "parts": [
-    "updates/1.18.4/main.js"
+    "updates/1.18.5/main.js"
    ]
   },
   {
@@ -209,6 +210,13 @@
    ]
   },
   {
+   "name": "wake.js",
+   "sha": "157b790175d2aac73ba4334d4a6cd657eb2309c8126d0c52f0b38e324eaebced",
+   "parts": [
+    "updates/1.18.5/wake.js"
+   ]
+  },
+  {
    "name": "weather.js",
    "sha": "093dcbc0dc5f8431f54c63ecae50769d5eb97a02054b29fa2d78d317cb2d05ec",
    "parts": [
@@ -217,11 +225,11 @@
   },
   {
    "name": "widgets.js",
-   "sha": "f395c7b16720e683a2b81e28cc0bde65e9b01c062ab9dcb2dba3b4cb387253ed",
+   "sha": "9a312e12028227c71dcf76a211bc849793400d35df6d004389a566d7946756e2",
    "parts": [
-    "updates/1.18.4/widgets.js"
+    "updates/1.18.5/widgets.js"
    ]
   }
  ],
- "sig": "G5Ga47SHtkvoDiVjg6sfkdJWiYTAYEDaoUywrVggWyzNl9nG8/AsztU2YsailONmblmRAtK5QWw+EWnSH9GYDA=="
+ "sig": "tGdA82JiI/A02Ki3p3h5G/jYxGtyvtIWFarXkLedvgxTXqVftz7WRfrtWsj57Irc1cBrWi8ObPIsIumq8dw+BA=="
 }
