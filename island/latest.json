@@ -1,0 +1,138 @@
+{
+ "version": "1.0.0",
+ "shell": 1,
+ "notes": [
+  "Daybar Island: the first version for laptops.",
+  "A small island at the top of the screen with Home, Tasks, Calendar, Search, Controls and Markets."
+ ],
+ "files": [
+  {
+   "name": "app.js",
+   "sha": "8df6cd7912b644b932b111e8c78b1714561d96ac01b1df09381e14780f3e6abe",
+   "parts": [
+    "updates/1.0.0/app.js"
+   ]
+  },
+  {
+   "name": "bridge.js",
+   "sha": "a675d0eeed8564bc92fe38cbf2500adbc11d693c066a24a698e56f4a9e109fae",
+   "parts": [
+    "updates/1.0.0/bridge.js"
+   ]
+  },
+  {
+   "name": "bridge.ps1",
+   "sha": "4028bcb7cc099a9b34b043b995f3d29b3d9ca14f7fd59072e26c5546e772e30f",
+   "parts": [
+    "updates/1.0.0/bridge.ps1.1",
+    "updates/1.0.0/bridge.ps1.2"
+   ]
+  },
+  {
+   "name": "core.js",
+   "sha": "4745522ac9645262281610a80202128ee76628d8e08ce995008c94080e75c156",
+   "parts": [
+    "updates/1.0.0/core.js"
+   ]
+  },
+  {
+   "name": "desktop.js",
+   "sha": "cfed9a55894441df778b213d7258838b759e5cb47dd9102234064fbf29579ebc",
+   "parts": [
+    "updates/1.0.0/desktop.js"
+   ]
+  },
+  {
+   "name": "econ.js",
+   "sha": "b95e11c5d1e67bab0969852cd793aa5039028e8e6b7e5ee0638b5fcb49bc4661",
+   "parts": [
+    "updates/1.0.0/econ.js"
+   ]
+  },
+  {
+   "name": "feed.js",
+   "sha": "8a22a4ea3df4f790b09279c522d78a988f06480e9a1fa9769fc1e493670ea5e9",
+   "parts": [
+    "updates/1.0.0/feed.js"
+   ]
+  },
+  {
+   "name": "files.js",
+   "sha": "9ffd6b92a8ceed5169cb7536271e9d7f033dae8d973a459577670e2630d65932",
+   "parts": [
+    "updates/1.0.0/files.js"
+   ]
+  },
+  {
+   "name": "index.html",
+   "sha": "3fae8d348650d474167aa1ea40df796659accbe8eb9a33691083ac5c93ff56a0",
+   "parts": [
+    "updates/1.0.0/index.html"
+   ]
+  },
+  {
+   "name": "island.js",
+   "sha": "d8248adbc1a64023f2c2d0911bcd5a45ad2861281e04013ba2e3e7efbbb56fd9",
+   "parts": [
+    "updates/1.0.0/island.js"
+   ]
+  },
+  {
+   "name": "main.js",
+   "sha": "3e77a495158a027519813ae879e2412d171355ddba7b45846bb58ee2062c55f8",
+   "parts": [
+    "updates/1.0.0/main.js"
+   ]
+  },
+  {
+   "name": "news.js",
+   "sha": "b4791199c9e0b8abd929bb2a1ab9f79f15b4aa1264027af9ae4a3654a0c67532",
+   "parts": [
+    "updates/1.0.0/news.js"
+   ]
+  },
+  {
+   "name": "preload.js",
+   "sha": "79328dbd431efa2e37538a092e75f466b46ba08e6b3874ce33e12f4b555fea4d",
+   "parts": [
+    "updates/1.0.0/preload.js"
+   ]
+  },
+  {
+   "name": "quick.js",
+   "sha": "e42481466090452caa124cea35af8d681d1a26d8fb15807e9bc93aa137554ced",
+   "parts": [
+    "updates/1.0.0/quick.js"
+   ]
+  },
+  {
+   "name": "store.js",
+   "sha": "d4738d2e598569e23fd9fa35509e92f832c2f3f0dbf19542f736b22cf4975227",
+   "parts": [
+    "updates/1.0.0/store.js"
+   ]
+  },
+  {
+   "name": "style.css",
+   "sha": "37f7ee33239d9d6c0d49ad790cab9340d39ec5b8815ef610409423207c954893",
+   "parts": [
+    "updates/1.0.0/style.css"
+   ]
+  },
+  {
+   "name": "update.js",
+   "sha": "1700cf3fb86e1f3d377969a8b1bf05fb16321180d7062f8cc3f9f77fe799b007",
+   "parts": [
+    "updates/1.0.0/update.js"
+   ]
+  },
+  {
+   "name": "weather.js",
+   "sha": "73dd235c17268aca2d69890eb2c8dd216fd27442ff96c26845d7c1bed8dc5bbd",
+   "parts": [
+    "updates/1.0.0/weather.js"
+   ]
+  }
+ ],
+ "sig": "rILL2OZKRFZTmbSFWzKzbpdU/NyTnriux2tKAg86YPu/sndKyOuwxF0vwDVKXEJ9pwchhDp6nh0pClVvSfphCg=="
+}
