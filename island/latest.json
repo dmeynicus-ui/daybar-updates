@@ -1,16 +1,15 @@
 {
- "version": "1.0.0",
+ "version": "1.1.0",
  "shell": 1,
  "notes": [
-  "Daybar Island: the first version for laptops.",
-  "A small island at the top of the screen with Home, Tasks, Calendar, Search, Controls and Markets."
+  "With \"Tuck into the top edge\" on, the island now stays normal when every window is closed or minimized."
  ],
  "files": [
   {
    "name": "app.js",
-   "sha": "8df6cd7912b644b932b111e8c78b1714561d96ac01b1df09381e14780f3e6abe",
+   "sha": "51b9793486bfa8917f8421cc727ce89c278ff921d7c822b5c021df919ed897da",
    "parts": [
-    "updates/1.0.0/app.js"
+    "updates/1.1.0/app.js"
    ]
   },
   {
@@ -22,10 +21,10 @@
   },
   {
    "name": "bridge.ps1",
-   "sha": "4028bcb7cc099a9b34b043b995f3d29b3d9ca14f7fd59072e26c5546e772e30f",
+   "sha": "fc72a904199219884e297fbb48480100696dfae16f1234067011568337f33569",
    "parts": [
-    "updates/1.0.0/bridge.ps1.1",
-    "updates/1.0.0/bridge.ps1.2"
+    "updates/1.1.0/bridge.ps1.1",
+    "updates/1.1.0/bridge.ps1.2"
    ]
   },
   {
@@ -79,9 +78,9 @@
   },
   {
    "name": "main.js",
-   "sha": "3e77a495158a027519813ae879e2412d171355ddba7b45846bb58ee2062c55f8",
+   "sha": "3df9c9b9db1686601cc64b84ebe598976f49f37f5920e55d17ed6be874408cb3",
    "parts": [
-    "updates/1.0.0/main.js"
+    "updates/1.1.0/main.js"
    ]
   },
   {
@@ -134,5 +133,5 @@
    ]
   }
  ],
- "sig": "rILL2OZKRFZTmbSFWzKzbpdU/NyTnriux2tKAg86YPu/sndKyOuwxF0vwDVKXEJ9pwchhDp6nh0pClVvSfphCg=="
+ "sig": "jALfKk8pyqANbE7tQMQjEalBWP/nMb4uFi5bmHSS23L7pZ6Jn9XRIxYW108oMd2OMHgmzh0u4m/WplQ49q5rAg=="
 }
