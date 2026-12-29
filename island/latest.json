@@ -1,9 +1,8 @@
 {
- "version": "2.0.0",
+ "version": "2.1.0",
  "shell": 1,
  "notes": [
-  "New: a Dock along the bottom of the screen, with your pinned and open apps.",
-  "It can hide the Windows taskbar and takes its place."
+  "New: a magnifying glass on the Dock searches all your apps."
  ],
  "files": [
   {
@@ -44,9 +43,9 @@
   },
   {
    "name": "dock.css",
-   "sha": "6fc7f31dfcc936638afb05f8a3832fa42eb26cb9761b1ee64d6532bc2051626e",
+   "sha": "0468118f30b2eac494df311e2970a894368279d1056c9f01f02e99dc78ba2c50",
    "parts": [
-    "updates/2.0.0/dock.css"
+    "updates/2.1.0/dock.css"
    ]
   },
   {
@@ -58,30 +57,30 @@
   },
   {
    "name": "dock.js",
-   "sha": "fd5f7e52203c25f945902dc0404d0f0e48cb94029fd72a4ecb360c0a4ef28376",
+   "sha": "55bc781218774975792e4ecdcd2e081104bec9d475ccd051d58f313f56dc89ad",
    "parts": [
-    "updates/2.0.0/dock.js"
+    "updates/2.1.0/dock.js"
    ]
   },
   {
    "name": "dockcore.js",
-   "sha": "105f8e429f743ef77d2df77c483b9503ef8d1bc0319610803e5d48e767dfb585",
+   "sha": "6a0cb4c306a6459c2f6eaf12bfce4321bbc938ec410f9da5f35e848bedebe9a7",
    "parts": [
-    "updates/2.0.0/dockcore.js"
+    "updates/2.1.0/dockcore.js"
    ]
   },
   {
    "name": "dockmain.js",
-   "sha": "448d3a3b2a9dcb90335cd95a8e417137879933462c442e530b207f3c341e5a65",
+   "sha": "15da7117e8fd352384b229d1a925813fa2466a8c8daa7af40c6e57e9cf49881e",
    "parts": [
-    "updates/2.0.0/dockmain.js"
+    "updates/2.1.0/dockmain.js"
    ]
   },
   {
    "name": "dockpreload.js",
-   "sha": "5c8499a969a2e1090945240db7ebb802fbfbb5acd71c6a42f013fa747c09d1bb",
+   "sha": "93cb236e83b48d993fa0d70e79c9f210626572ea263f0b654b95f42702cf37b8",
    "parts": [
-    "updates/2.0.0/dockpreload.js"
+    "updates/2.1.0/dockpreload.js"
    ]
   },
   {
@@ -183,5 +182,5 @@
    ]
   }
  ],
- "sig": "XD1y2U+ezzAKDTk99xFHmlW6FLN/EoTqWPwDX0ZQ7QBygG5mklvagjp81LqdUzi0oaNAnBcMbMwD3WcvKr1OAA=="
+ "sig": "KQZwhaZEW3HSbx1ml8B9c3DrFXQJGIYeH62c8vcJ3d6x8Sv4j1vQFcYsiaxRqd5NuZ9NqICSidA9EcfpWGY0Cw=="
 }
